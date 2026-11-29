@@ -148,10 +148,27 @@ const RadarTabContent = ({ restaurant, userId }: Props) => {
   }, [activeDelivery, drivers, locationMap]);
 
   // Geocode delivery address when needed (picked_up)
+  const activeDeliveryStatus = activeDelivery?.status;
+  const activeDeliveryLat = activeDelivery?.delivery_lat;
+  const activeDeliveryLng = activeDelivery?.delivery_lng;
+  const activeDeliveryAddress = activeDelivery?.delivery_address;
+
   useEffect(() => {
-    if (activeDelivery?.status === "picked_up" && activeDelivery.delivery_address) {
+    if (activeDeliveryStatus !== "picked_up") {
+      setDestCoords(null);
+      return;
+    }
+
+    const dLat = Number(activeDeliveryLat);
+    const dLng = Number(activeDeliveryLng);
+    if (Number.isFinite(dLat) && Number.isFinite(dLng) && dLat >= -15.80 && dLat <= -15.35 && dLng >= -54.55 && dLng <= -54.05) {
+      setDestCoords({ lat: dLat, lng: dLng });
+      return;
+    }
+
+    if (activeDeliveryAddress) {
       let cancelled = false;
-      geocodeAddress(activeDelivery.delivery_address)
+      geocodeAddress(activeDeliveryAddress)
         .then((parsed) => {
           if (!cancelled && parsed?.coordinates) {
             setDestCoords({ lat: parsed.coordinates.latitude, lng: parsed.coordinates.longitude });
@@ -168,7 +185,7 @@ const RadarTabContent = ({ restaurant, userId }: Props) => {
     } else {
       setDestCoords(null);
     }
-  }, [activeDelivery?.status, activeDelivery?.delivery_address]);
+  }, [activeDeliveryStatus, activeDeliveryLat, activeDeliveryLng, activeDeliveryAddress]);
 
   // Distance + target
   const tracking = useMemo(() => {

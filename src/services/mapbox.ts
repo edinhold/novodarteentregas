@@ -500,6 +500,8 @@ export function normalizePrimaveraAddressQuery(rawInput: string): string {
     .trim()
     // Remove tags de categoria inseridas pelo painel (ex: [Condomínio], [Comércio/Supermercado])
     .replace(/\[[^\]]+\]/g, " ")
+    // Remove indicador "S/N" (sem número) para não atrapalhar a busca do logradouro
+    .replace(/\bS\s*\/\s*N\b/gi, " ")
     // Remove eventual CEP digitado para não restringir/confundir buscas locais sem CEP
     .replace(/\b\d{5}-?\d{3}\b/g, " ")
     .replace(/\bn[ºo°]\s*/gi, " ")
