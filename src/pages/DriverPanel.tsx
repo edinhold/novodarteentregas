@@ -504,7 +504,7 @@ const DriverPanel = () => {
       }
     };
 
-    applySettings(notificationSettings);
+    applySettings(loadDriverNotificationSettings());
 
     const handleSettingsUpdate = (event: Event) => {
       const next = (event as CustomEvent<DriverNotificationSettingsState>).detail ?? loadDriverNotificationSettings();
@@ -661,7 +661,7 @@ const DriverPanel = () => {
       window.removeEventListener("delivery-unavailable", handleUnavailable);
 
     };
-  }, [user?.id, driverProfile?.id, queryClient]);
+  }, [user?.id, driverProfile?.id, effectiveDriverProfile?.id, queryClient]);
 
   // Keep driver active+online status synced while panel is open
   useEffect(() => {

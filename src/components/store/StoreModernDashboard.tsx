@@ -536,7 +536,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [restaurant?.id, restaurant?.latitude, restaurant?.longitude, restaurant?.address, queryClient]);
+  }, [restaurant, queryClient]);
 
   // Recalcula rota viária real e distância quando as coordenadas mudam
   useEffect(() => {
@@ -923,25 +923,30 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
   // Geocodifica automaticamente o endereço de entrega da corrida ativa para traçar no mapa
   const [activeRequestCoords, setActiveRequestCoords] = useState<{ lat: number; lng: number } | null>(null);
 
+  const displayReqId = displayMapRequest?.id;
+  const displayReqLat = displayMapRequest?.delivery_lat;
+  const displayReqLng = displayMapRequest?.delivery_lng;
+  const displayReqAddress = displayMapRequest?.delivery_address;
+
   useEffect(() => {
-    if (!displayMapRequest) {
+    if (!displayReqId) {
       setActiveRequestCoords(null);
       return;
     }
 
-    const reqLat = Number(displayMapRequest.delivery_lat);
-    const reqLng = Number(displayMapRequest.delivery_lng);
+    const reqLat = Number(displayReqLat);
+    const reqLng = Number(displayReqLng);
     if (isValidCoordinate(reqLat, reqLng) && isWithinPrimaveraBounds(reqLat, reqLng)) {
       setActiveRequestCoords({ lat: reqLat, lng: reqLng });
       return;
     }
 
-    if (!displayMapRequest.delivery_address) {
+    if (!displayReqAddress) {
       setActiveRequestCoords(null);
       return;
     }
     let isCancelled = false;
-    geocodeAddress(displayMapRequest.delivery_address)
+    geocodeAddress(displayReqAddress)
       .then((parsed) => {
         if (!isCancelled && parsed?.coordinates) {
           const lat = Number(parsed.coordinates.latitude);
@@ -956,7 +961,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [displayMapRequest?.id, displayMapRequest?.delivery_lat, displayMapRequest?.delivery_lng, displayMapRequest?.delivery_address]);
+  }, [displayReqId, displayReqLat, displayReqLng, displayReqAddress]);
 
   // Coordenadas de entrega da corrida exibida no mini-mapa
   const miniMapRef = useRef<HTMLDivElement>(null);

@@ -54,13 +54,27 @@ export const DriverDarkMap: React.FC<DriverDarkMapProps> = ({
   }, []);
 
   // Calcula a rota contínua via Mapbox Directions API e converte para { lat, lng }[]
-  useEffect(() => {
-    const targetDestination =
-      activeStatus === "picked_up" && deliveryLocation
-        ? deliveryLocation
-        : pickupLocation || deliveryLocation;
+  const driverLat = driverPosition?.lat;
+  const driverLng = driverPosition?.lng;
+  const pickupLat = pickupLocation?.lat;
+  const pickupLng = pickupLocation?.lng;
+  const deliveryLat = deliveryLocation?.lat;
+  const deliveryLng = deliveryLocation?.lng;
 
-    if (!hasActiveDelivery || !driverPosition || !targetDestination) {
+  useEffect(() => {
+    const curDriver =
+      driverLat != null && driverLng != null ? { lat: driverLat, lng: driverLng } : null;
+    const curPickup =
+      pickupLat != null && pickupLng != null ? { lat: pickupLat, lng: pickupLng } : null;
+    const curDelivery =
+      deliveryLat != null && deliveryLng != null ? { lat: deliveryLat, lng: deliveryLng } : null;
+
+    const targetDestination =
+      activeStatus === "picked_up" && curDelivery
+        ? curDelivery
+        : curPickup || curDelivery;
+
+    if (!hasActiveDelivery || !curDriver || !targetDestination) {
       setRoutePath([]);
       currentRoutePointsRef.current = [];
       lastRouteOriginRef.current = null;
@@ -86,11 +100,11 @@ export const DriverDarkMap: React.FC<DriverDarkMapProps> = ({
 
     const driverMovedFar =
       !lastRouteOriginRef.current ||
-      calcDistMeters(lastRouteOriginRef.current, driverPosition) > 25;
+      calcDistMeters(lastRouteOriginRef.current, curDriver) > 25;
 
     if (currentRoutePointsRef.current.length > 0 && !destChanged && !driverMovedFar) {
       const updatedPoints: LatLngLiteral[] = [
-        { lat: driverPosition.lat, lng: driverPosition.lng },
+        { lat: curDriver.lat, lng: curDriver.lng },
         ...currentRoutePointsRef.current.slice(1),
       ];
       currentRoutePointsRef.current = updatedPoints;
@@ -105,7 +119,7 @@ export const DriverDarkMap: React.FC<DriverDarkMapProps> = ({
     const updateRoute = async () => {
       try {
         const res = await calculateRoute(
-          { lat: driverPosition.lat, lng: driverPosition.lng },
+          { lat: curDriver.lat, lng: curDriver.lng },
           { lat: targetDestination.lat, lng: targetDestination.lng },
           { profile: "driving", signal: controller.signal }
         );
@@ -116,18 +130,18 @@ export const DriverDarkMap: React.FC<DriverDarkMapProps> = ({
           res?.geometry && res.geometry.length > 0
             ? latLngArrayToLiteralPath(res.geometry)
             : [
-                { lat: driverPosition.lat, lng: driverPosition.lng },
+                { lat: curDriver.lat, lng: curDriver.lng },
                 { lat: targetDestination.lat, lng: targetDestination.lng },
               ];
 
         currentRoutePointsRef.current = points;
-        lastRouteOriginRef.current = { lat: driverPosition.lat, lng: driverPosition.lng };
+        lastRouteOriginRef.current = { lat: curDriver.lat, lng: curDriver.lng };
         lastRouteDestRef.current = { lat: targetDestination.lat, lng: targetDestination.lng };
         setRoutePath(points);
       } catch {
         if (isCancelled || requestId !== routeRequestIdRef.current) return;
         const fallbackPoints: LatLngLiteral[] = [
-          { lat: driverPosition.lat, lng: driverPosition.lng },
+          { lat: curDriver.lat, lng: curDriver.lng },
           { lat: targetDestination.lat, lng: targetDestination.lng },
         ];
         setRoutePath(fallbackPoints);
@@ -143,12 +157,12 @@ export const DriverDarkMap: React.FC<DriverDarkMapProps> = ({
   }, [
     hasActiveDelivery,
     activeStatus,
-    driverPosition?.lat,
-    driverPosition?.lng,
-    pickupLocation?.lat,
-    pickupLocation?.lng,
-    deliveryLocation?.lat,
-    deliveryLocation?.lng,
+    driverLat,
+    driverLng,
+    pickupLat,
+    pickupLng,
+    deliveryLat,
+    deliveryLng,
   ]);
 
   const extraMarkers = useMemo(

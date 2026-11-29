@@ -95,7 +95,7 @@ export const useGPSTracking = (options: GPSTrackingOptions = {}) => {
     userIdRef.current = userId;
     driverIdRef.current = driverId;
     optionsRef.current = options;
-  }, [userId, driverId]);
+  }, [userId, driverId, options]);
 
   const classifyQuality = useCallback((acc: number) => {
     if (acc <= 5) return "excellent";

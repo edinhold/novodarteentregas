@@ -135,13 +135,16 @@ const DriverGPS = ({
     return null;
   }, [activeRequest, isPickupPhase]);
 
+  const activeRequestId = activeRequest?.id;
+  const activeDeliveryAddress = activeRequest?.delivery_address;
+
   useEffect(() => {
-    if (!activeRequest || isPickupPhase || baseDestCoords || !activeRequest.delivery_address) {
+    if (!activeRequestId || isPickupPhase || baseDestCoords || !activeDeliveryAddress) {
       setGeocodedDest(null);
       return;
     }
     let cancelled = false;
-    geocodeAddress(activeRequest.delivery_address)
+    geocodeAddress(activeDeliveryAddress)
       .then((res) => {
         if (!cancelled && res?.coordinates) {
           setGeocodedDest({ lat: res.coordinates.latitude, lng: res.coordinates.longitude });
@@ -151,37 +154,43 @@ const DriverGPS = ({
     return () => {
       cancelled = true;
     };
-  }, [activeRequest?.id, activeRequest?.delivery_address, isPickupPhase, baseDestCoords]);
+  }, [activeRequestId, activeDeliveryAddress, isPickupPhase, baseDestCoords]);
 
   const activeDestCoords = baseDestCoords || geocodedDest;
+  const gpsDriverLat = driverPosition?.lat;
+  const gpsDriverLng = driverPosition?.lng;
+  const gpsDestLat = activeDestCoords?.lat;
+  const gpsDestLng = activeDestCoords?.lng;
 
   // Calcula rota viária usando exclusivamente Mapbox Directions API
   useEffect(() => {
-    if (!driverPosition || !activeDestCoords) {
+    if (gpsDriverLat == null || gpsDriverLng == null || gpsDestLat == null || gpsDestLng == null) {
       setRoutePath([]);
       return;
     }
+    const origin = { lat: gpsDriverLat, lng: gpsDriverLng };
+    const dest = { lat: gpsDestLat, lng: gpsDestLng };
 
     let cancelled = false;
-    calculateRoute(driverPosition, activeDestCoords, { profile: "driving" })
+    calculateRoute(origin, dest, { profile: "driving" })
       .then((res) => {
         if (cancelled) return;
         if (res?.geometry && res.geometry.length > 0) {
           setRoutePath(latLngArrayToLiteralPath(res.geometry));
         } else {
-          setRoutePath([driverPosition, activeDestCoords]);
+          setRoutePath([origin, dest]);
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setRoutePath([driverPosition, activeDestCoords]);
+          setRoutePath([origin, dest]);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [driverPosition?.lat, driverPosition?.lng, activeDestCoords?.lat, activeDestCoords?.lng]);
+  }, [gpsDriverLat, gpsDriverLng, gpsDestLat, gpsDestLng]);
 
   const pendingMarkers = useMemo(
     () =>

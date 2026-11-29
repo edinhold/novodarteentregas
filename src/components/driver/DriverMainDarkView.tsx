@@ -81,17 +81,17 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
 
   const currentDelivery: DeliveryCardData | null = activeRequest
     ? {
-        id: activeRequest.id,
-        pickupName: activeRequest.restaurants?.name || "Loja",
-        pickupAddress: formatStorePickupAddress(activeRequest.restaurants, activeRequest.pickup_address),
-        deliveryAddress: activeRequest.delivery_address,
-        phone: activeRequest.restaurants?.phone || null,
-        status: activeRequest.status,
-        driverFee: activeRequest.driver_fee,
-        notes: activeRequest.notes,
-      }
+      id: activeRequest.id,
+      pickupName: activeRequest.restaurants?.name || "Loja",
+      pickupAddress: formatStorePickupAddress(activeRequest.restaurants, activeRequest.pickup_address),
+      deliveryAddress: activeRequest.delivery_address,
+      phone: activeRequest.restaurants?.phone || null,
+      status: activeRequest.status,
+      driverFee: activeRequest.driver_fee,
+      notes: activeRequest.notes,
+    }
     : currentPending
-    ? {
+      ? {
         id: currentPending.id,
         pickupName: currentPending.restaurants?.name || "Loja",
         pickupAddress: formatStorePickupAddress(currentPending.restaurants, currentPending.pickup_address),
@@ -101,7 +101,7 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
         driverFee: currentPending.driver_fee,
         notes: currentPending.notes,
       }
-    : null;
+      : null;
 
   // Determina explicitamente se o motorista tem uma corrida aceita ativa em andamento
   const hasActiveDelivery = Boolean(
@@ -131,32 +131,43 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
     };
   }, [hasActiveDelivery, resolvedStore, activeRequest?.restaurants?.name, activeRequest?.pickup_name]);
 
+  const activeReqId = activeRequest?.id;
+  const activeReqDeliveryLat = activeRequest?.delivery_lat;
+  const activeReqDeliveryLng = activeRequest?.delivery_lng;
+  const activeReqDeliveryAddress = activeRequest?.delivery_address;
+  const activeReqPickupAddress = activeRequest?.pickup_address;
+  const activeReqRestaurantAddress = activeRequest?.restaurants?.address;
+  const activeReqRestaurantName = activeRequest?.restaurants?.name;
+
   const baseDeliveryLocation = useMemo(() => {
-    if (!hasActiveDelivery || !activeRequest) return null;
-    const dLat = Number(activeRequest.delivery_lat);
-    const dLng = Number(activeRequest.delivery_lng);
+    if (!hasActiveDelivery || activeReqDeliveryLat == null || activeReqDeliveryLng == null) return null;
+    const dLat = Number(activeReqDeliveryLat);
+    const dLng = Number(activeReqDeliveryLng);
     if (isValidCoordinate(dLat, dLng) && isWithinPrimaveraBounds(dLat, dLng)) {
       return {
         lat: dLat,
         lng: dLng,
-        address: activeRequest.delivery_address || "Entrega",
+        address: activeReqDeliveryAddress || "Entrega",
       };
     }
     return null;
-  }, [hasActiveDelivery, activeRequest?.delivery_lat, activeRequest?.delivery_lng, activeRequest?.delivery_address]);
+  }, [hasActiveDelivery, activeReqDeliveryLat, activeReqDeliveryLng, activeReqDeliveryAddress]);
+
+  const hasBaseDelivery = Boolean(baseDeliveryLocation);
+  const hasBasePickup = Boolean(basePickupLocation);
 
   // Geocodificação inteligente via Mapbox APENAS se houver entrega ativa aceita e faltarem coordenadas numéricas
   useEffect(() => {
     let isCancelled = false;
 
-    if (!hasActiveDelivery || !activeRequest) {
+    if (!hasActiveDelivery || !activeReqId) {
       setGeocodedDelivery(null);
       setGeocodedPickup(null);
       return;
     }
 
-    if (!baseDeliveryLocation && activeRequest.delivery_address) {
-      const cleanedDelivery = activeRequest.delivery_address.replace(/\[[^\]]+\]/g, " ").replace(/\s+/g, " ").trim();
+    if (!hasBaseDelivery && activeReqDeliveryAddress) {
+      const cleanedDelivery = activeReqDeliveryAddress.replace(/\[[^\]]+\]/g, " ").replace(/\s+/g, " ").trim();
       const fullDelivery = /primavera do leste/i.test(cleanedDelivery)
         ? cleanedDelivery
         : `${cleanedDelivery}, Primavera do Leste - MT`;
@@ -167,7 +178,7 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
             setGeocodedDelivery({
               lat: res.coordinates.latitude,
               lng: res.coordinates.longitude,
-              address: res.fullAddress || activeRequest.delivery_address,
+              address: res.fullAddress || activeReqDeliveryAddress,
             });
           }
         })
@@ -178,8 +189,8 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
       setGeocodedDelivery(null);
     }
 
-    if (!basePickupLocation && (activeRequest.pickup_address || activeRequest.restaurants?.address)) {
-      const rawPickup = activeRequest.pickup_address || activeRequest.restaurants?.address || "";
+    if (!hasBasePickup && (activeReqPickupAddress || activeReqRestaurantAddress)) {
+      const rawPickup = activeReqPickupAddress || activeReqRestaurantAddress || "";
       const fullPickup = rawPickup.includes("Primavera do Leste")
         ? rawPickup
         : `${rawPickup}, Primavera do Leste - MT`;
@@ -190,7 +201,7 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
             setGeocodedPickup({
               lat: res.coordinates.latitude,
               lng: res.coordinates.longitude,
-              name: activeRequest.restaurants?.name || "Coleta",
+              name: activeReqRestaurantName || "Coleta",
             });
           }
         })
@@ -206,13 +217,13 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
     };
   }, [
     hasActiveDelivery,
-    activeRequest?.id,
-    activeRequest?.delivery_address,
-    activeRequest?.pickup_address,
-    activeRequest?.restaurants?.address,
-    activeRequest?.restaurants?.name,
-    baseDeliveryLocation?.lat,
-    basePickupLocation?.lat,
+    activeReqId,
+    activeReqDeliveryAddress,
+    activeReqPickupAddress,
+    activeReqRestaurantAddress,
+    activeReqRestaurantName,
+    hasBaseDelivery,
+    hasBasePickup,
   ]);
 
   const pickupLocation = hasActiveDelivery ? (basePickupLocation || geocodedPickup) : null;
@@ -252,10 +263,10 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
     const targetAddress = !rawTargetAddress
       ? "Primavera do Leste - MT, Brasil"
       : !/primavera do leste/i.test(rawTargetAddress)
-      ? `${rawTargetAddress}, Primavera do Leste - MT, Brasil`
-      : !/\bMT\b/i.test(rawTargetAddress)
-      ? `${rawTargetAddress} - MT, Brasil`
-      : rawTargetAddress;
+        ? `${rawTargetAddress}, Primavera do Leste - MT, Brasil`
+        : !/\bMT\b/i.test(rawTargetAddress)
+          ? `${rawTargetAddress} - MT, Brasil`
+          : rawTargetAddress;
 
     let lat = targetLoc?.lat && isWithinPrimaveraBounds(targetLoc.lat, targetLoc.lng) ? targetLoc.lat : undefined;
     let lng = targetLoc?.lng && isWithinPrimaveraBounds(targetLoc.lat, targetLoc.lng) ? targetLoc.lng : undefined;
@@ -323,9 +334,8 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
 
   return (
     <div
-      className={`relative w-full h-full min-h-[100dvh] overflow-hidden flex flex-col select-none transition-colors duration-300 ${
-        isDark ? "bg-[#121214]" : "bg-slate-100"
-      }`}
+      className={`relative w-full h-full min-h-[100dvh] overflow-hidden flex flex-col select-none transition-colors duration-300 ${isDark ? "bg-[#121214]" : "bg-slate-100"
+        }`}
     >
       {/* 1. Header Superior Dark / Claro */}
       <DriverDarkHeader
@@ -340,17 +350,15 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
       {activeRequest && (
         <div className="absolute top-[68px] inset-x-0 z-20 px-4 pointer-events-none">
           <div
-            className={`max-w-md mx-auto rounded-2xl p-2.5 shadow-xl backdrop-blur-md flex items-center justify-between gap-3 pointer-events-auto border transition-colors ${
-              isDark
-                ? "bg-[#18181b]/95 border-zinc-700/80 text-white"
-                : "bg-white/95 border-zinc-200 text-zinc-900 shadow-md"
-            }`}
+            className={`max-w-md mx-auto rounded-2xl p-2.5 shadow-xl backdrop-blur-md flex items-center justify-between gap-3 pointer-events-auto border transition-colors ${isDark
+              ? "bg-[#18181b]/95 border-zinc-700/80 text-white"
+              : "bg-white/95 border-zinc-200 text-zinc-900 shadow-md"
+              }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <div
-                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
-                  isDark ? "bg-sky-500/20 text-sky-400" : "bg-sky-100 text-sky-600"
-                }`}
+                className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${isDark ? "bg-sky-500/20 text-sky-400" : "bg-sky-100 text-sky-600"
+                  }`}
               >
                 <Navigation className="w-4 h-4 animate-pulse" />
               </div>
@@ -359,9 +367,8 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
                   {activeRequest.status === "accepted" ? "A Caminho da Coleta" : "A Caminho da Entrega"}
                 </p>
                 <p
-                  className={`text-xs font-semibold truncate ${
-                    isDark ? "text-white" : "text-zinc-900"
-                  }`}
+                  className={`text-xs font-semibold truncate ${isDark ? "text-white" : "text-zinc-900"
+                    }`}
                 >
                   {activeRequest.status === "accepted" ? (activeRequest.restaurants?.name || activeRequest.pickup_address) : activeRequest.delivery_address}
                 </p>
@@ -371,11 +378,10 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleOpenNavigation("google")}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 active:scale-95 shadow-sm transition ${
-                  isDark
-                    ? "bg-zinc-800 hover:bg-zinc-700 text-white border-zinc-600"
-                    : "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border-zinc-200"
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 active:scale-95 shadow-sm transition ${isDark
+                  ? "bg-zinc-800 hover:bg-zinc-700 text-white border-zinc-600"
+                  : "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border-zinc-200"
+                  }`}
                 title="Google Maps"
               >
                 <MapPin className="w-3 h-3 text-emerald-500" />
@@ -384,11 +390,10 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleOpenNavigation("waze")}
-                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 active:scale-95 shadow-sm transition ${
-                  isDark
-                    ? "bg-zinc-800 hover:bg-zinc-700 text-white border-zinc-600"
-                    : "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border-zinc-200"
-                }`}
+                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border flex items-center gap-1 active:scale-95 shadow-sm transition ${isDark
+                  ? "bg-zinc-800 hover:bg-zinc-700 text-white border-zinc-600"
+                  : "bg-zinc-100 hover:bg-zinc-200 text-zinc-900 border-zinc-200"
+                  }`}
                 title="Waze"
               >
                 <ExternalLink className="w-3 h-3 text-sky-500" />
@@ -436,9 +441,8 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
       {/* Modal de Opções de Contato com o Estabelecimento */}
       <Dialog open={contactDialogOpen} onOpenChange={setContactDialogOpen}>
         <DialogContent
-          className={`max-w-sm rounded-2xl ${
-            isDark ? "bg-[#18181b] text-white border-zinc-800" : "bg-white text-zinc-900 border-zinc-200"
-          }`}
+          className={`max-w-sm rounded-2xl ${isDark ? "bg-[#18181b] text-white border-zinc-800" : "bg-white text-zinc-900 border-zinc-200"
+            }`}
         >
           <DialogHeader>
             <DialogTitle className={isDark ? "text-white text-base" : "text-zinc-900 text-base"}>
@@ -453,11 +457,10 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
             {currentDelivery?.phone ? (
               <Button
                 onClick={handleCallStore}
-                className={`w-full font-semibold h-12 rounded-xl flex items-center justify-center gap-2 ${
-                  isDark
-                    ? "bg-white hover:bg-zinc-100 text-black"
-                    : "bg-zinc-900 hover:bg-zinc-800 text-white"
-                }`}
+                className={`w-full font-semibold h-12 rounded-xl flex items-center justify-center gap-2 ${isDark
+                  ? "bg-white hover:bg-zinc-100 text-black"
+                  : "bg-zinc-900 hover:bg-zinc-800 text-white"
+                  }`}
               >
                 <Phone className={`w-4 h-4 ${isDark ? "text-black" : "text-white"}`} />
                 Ligar ({currentDelivery.phone})
@@ -475,11 +478,10 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
                   setContactDialogOpen(false);
                   setChatOpen(true);
                 }}
-                className={`w-full h-12 rounded-xl flex items-center justify-center gap-2 ${
-                  isDark
-                    ? "border-white/20 text-white hover:bg-white/10"
-                    : "border-zinc-300 text-zinc-900 hover:bg-zinc-100"
-                }`}
+                className={`w-full h-12 rounded-xl flex items-center justify-center gap-2 ${isDark
+                  ? "border-white/20 text-white hover:bg-white/10"
+                  : "border-zinc-300 text-zinc-900 hover:bg-zinc-100"
+                  }`}
               >
                 <MessageSquare className="w-4 h-4" />
                 Abrir Chat com a Loja
@@ -492,9 +494,8 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
       {/* Modal de Chat Integrado com o Lojista */}
       <Dialog open={chatOpen} onOpenChange={setChatOpen}>
         <DialogContent
-          className={`max-w-md rounded-2xl p-4 ${
-            isDark ? "bg-[#18181b] text-white border-zinc-800" : "bg-white text-zinc-900 border-zinc-200"
-          }`}
+          className={`max-w-md rounded-2xl p-4 ${isDark ? "bg-[#18181b] text-white border-zinc-800" : "bg-white text-zinc-900 border-zinc-200"
+            }`}
         >
           <DialogHeader className="pb-2">
             <DialogTitle className={isDark ? "text-white text-base" : "text-zinc-900 text-base"}>

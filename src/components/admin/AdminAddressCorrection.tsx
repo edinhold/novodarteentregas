@@ -55,7 +55,7 @@ const AdminAddressCorrection = ({ request }: Props) => {
     setPickup(request.pickup_address || "");
     setDelivery(request.delivery_address || "");
     setDistanceKm(null);
-  }, [request.id]);
+  }, [request.id, request.pickup_address, request.delivery_address]);
 
   const recalc = async () => {
     if (!pickup.trim() || !delivery.trim()) {

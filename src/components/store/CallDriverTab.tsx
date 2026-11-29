@@ -543,8 +543,11 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
   };
 
   // Fetch OSRM route when both points are set or profile changes
+  const deliveryLatVal = deliveryLatLng?.[0];
+  const deliveryLngVal = deliveryLatLng?.[1];
+
   useEffect(() => {
-    if (!storeLat || !storeLng || !deliveryLatLng) {
+    if (!storeLat || !storeLng || deliveryLatVal == null || deliveryLngVal == null) {
       setRoadDistanceKm(0);
       setRoadDurationMin(0);
       setRouteCoords([]);
@@ -554,7 +557,7 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
     let cancelled = false;
     setLoadingRoute(true);
 
-    fetchOSRMRoute(storeLat, storeLng, deliveryLatLng[0], deliveryLatLng[1], routeProfile)
+    fetchOSRMRoute(storeLat, storeLng, deliveryLatVal, deliveryLngVal, routeProfile)
       .then((result) => {
         if (!cancelled && result) {
           setRoadDistanceKm(result.distanceKm);
@@ -574,7 +577,7 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
       cancelled = true;
       setLoadingRoute(false);
     };
-  }, [storeLat, storeLng, deliveryLatLng?.[0], deliveryLatLng?.[1], routeProfile]);
+  }, [storeLat, storeLng, deliveryLatVal, deliveryLngVal, routeProfile]);
 
   const formatAddress = useCallback((data: any, includeNumber = false): string => {
     if (!data?.address) return data?.display_name ?? "";
@@ -636,7 +639,7 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
   const GPS_CACHE_KEY = "store_pickup_gps_cache";
   const GPS_CACHE_TTL_MS = 5 * 60 * 1000;
 
-  const readGpsCache = (): { lat: number; lng: number; acc: number | null } | null => {
+  const readGpsCache = useCallback((): { lat: number; lng: number; acc: number | null } | null => {
     try {
       const raw = sessionStorage.getItem(GPS_CACHE_KEY);
       if (!raw) return null;
@@ -647,7 +650,7 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
     } catch {
       return null;
     }
-  };
+  }, [GPS_CACHE_TTL_MS]);
 
   const writeGpsCache = (lat: number, lng: number, acc: number | null) => {
     try {
@@ -763,7 +766,7 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
 
     // 3) Pede o GPS apenas uma vez (silencioso: fallback manual continua disponível)
     requestGPS({ silent: true });
-  }, [restaurant, applyPosition, requestGPS, reverseGeocode]);
+  }, [restaurant, applyPosition, requestGPS, reverseGeocode, readGpsCache]);
 
   useEffect(() => {
     return () => {
@@ -1039,13 +1042,13 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
     
     setDeliveryLatLng([lat, lng]);
 
-    const houseNumber = parsed?.number || item.address?.house_number || callForm.delivery_number || "";
+    const houseNumber = parsed?.number || item.address?.house_number || "";
     const formatted = parsed?.fullAddress || item.display_name || "";
 
     setCallForm(f => ({
       ...f,
       delivery: formatted,
-      delivery_number: houseNumber,
+      delivery_number: houseNumber || f.delivery_number || "",
     }));
     
     setAddressSuggestions([]);

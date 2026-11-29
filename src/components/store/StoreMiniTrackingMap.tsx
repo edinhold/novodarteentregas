@@ -33,9 +33,14 @@ export const StoreMiniTrackingMap: React.FC<StoreMiniTrackingMapProps> = ({
   const hasDelivery = isValidCoordinate(deliveryLocation?.lat, deliveryLocation?.lng);
   const hasDriver = isValidCoordinate(driverPosition?.lat, driverPosition?.lng);
 
+  const pickupLat = pickupLocation?.lat;
+  const pickupLng = pickupLocation?.lng;
+  const deliveryLat = deliveryLocation?.lat;
+  const deliveryLng = deliveryLocation?.lng;
+
   // Calcula a rota exclusivamente via Mapbox Directions API e converte para { lat, lng }[]
   useEffect(() => {
-    if (!hasPickup || !hasDelivery) {
+    if (!hasPickup || !hasDelivery || pickupLat == null || pickupLng == null || deliveryLat == null || deliveryLng == null) {
       setRoutePath([]);
       setRouteDistance(null);
       setRouteDashed(false);
@@ -43,10 +48,10 @@ export const StoreMiniTrackingMap: React.FC<StoreMiniTrackingMapProps> = ({
     }
 
     let isCancelled = false;
-    const pLat = pickupLocation!.lat;
-    const pLng = pickupLocation!.lng;
-    const destLat = deliveryLocation!.lat;
-    const destLng = deliveryLocation!.lng;
+    const pLat = pickupLat;
+    const pLng = pickupLng;
+    const destLat = deliveryLat;
+    const destLng = deliveryLng;
 
     const drawRoute = async () => {
       try {
@@ -91,7 +96,7 @@ export const StoreMiniTrackingMap: React.FC<StoreMiniTrackingMapProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [hasPickup, hasDelivery, pickupLocation?.lat, pickupLocation?.lng, deliveryLocation?.lat, deliveryLocation?.lng]);
+  }, [hasPickup, hasDelivery, pickupLat, pickupLng, deliveryLat, deliveryLng]);
 
   const handleRecenter = () => {
     setRecenterTrigger((prev) => prev + 1);

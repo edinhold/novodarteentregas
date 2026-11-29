@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useState, useEffect } from "react";
 import {
   Phone,
   ChevronLeft,
@@ -59,18 +59,18 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const isCollapsed = isStandbyCollapsed !== undefined ? isStandbyCollapsed : internalCollapsed;
 
-  const toggleCollapse = (nextState?: boolean) => {
+  const toggleCollapse = useCallback((nextState?: boolean) => {
     const val = nextState !== undefined ? nextState : !isCollapsed;
     setInternalCollapsed(val);
     onToggleStandbyCollapse?.(val);
-  };
+  }, [isCollapsed, onToggleStandbyCollapse]);
 
   // Se houver uma nova corrida, garantir que o painel expanda automaticamente
   useEffect(() => {
     if (request && isCollapsed) {
       toggleCollapse(false);
     }
-  }, [request]);
+  }, [request, isCollapsed, toggleCollapse]);
 
   const [isDark, setIsDark] = useState(() => {
     if (typeof window !== "undefined") {

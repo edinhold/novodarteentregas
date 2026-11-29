@@ -97,6 +97,7 @@ const FavoritesTab = ({ restaurant, userId }: FavoritesTabProps) => {
       const bOnline = isDriverOnline(b.user_id || b.id, b) ? 1 : 0;
       return bOnline - aOnline;
     }).slice(0, 10);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [search, allDrivers, favorites, driverLocations]);
 
   const handleAddFavorite = async (driver: any) => {

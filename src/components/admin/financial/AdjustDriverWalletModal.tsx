@@ -93,8 +93,8 @@ export const AdjustDriverWalletModal: React.FC<AdjustDriverWalletModalProps> = (
     if (!open) return;
     if (preselectedDriverId) {
       setSelectedDriverId(preselectedDriverId);
-    } else if (driversOptions.length > 0 && !selectedDriverId) {
-      setSelectedDriverId(driversOptions[0].id);
+    } else if (driversOptions.length > 0) {
+      setSelectedDriverId((prev) => prev || driversOptions[0].id);
     }
   }, [open, preselectedDriverId, driversOptions]);
 

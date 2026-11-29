@@ -53,7 +53,7 @@ const SupportChat = ({ currentUserId, otherUserId, title = "Conversa", maxHeight
           const involves =
             (row.sender_id === currentUserId && row.recipient_id === otherUserId) ||
             (row.sender_id === otherUserId && row.recipient_id === currentUserId);
-          if (involves) qc.invalidateQueries({ queryKey });
+          if (involves) qc.invalidateQueries({ queryKey: ["admin-dm", currentUserId, otherUserId] });
         }
       )
       .subscribe();
