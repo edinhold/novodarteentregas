@@ -373,6 +373,135 @@ describe("Geocodificação e Gestão de Mapa do Lojista (Primavera do Leste)", (
 
       fetchSpy.mockRestore();
     });
+
+    it("não deve aceitar falso positivo da Mapbox (ex: Avenida Mato Grosso 123 para Rua das Flores, 123) e deve aceitar retorno real do Photon", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+        const urlStr = String(input);
+
+        if (urlStr.includes("api.mapbox.com")) {
+          // Simula bug real da Mapbox v6 quando não encontra a rua: retorna Avenida Mato Grosso 123
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              type: "FeatureCollection",
+              features: [
+                {
+                  id: "mb-false-pos",
+                  type: "Feature",
+                  geometry: { type: "Point", coordinates: [-54.301555, -15.540539] },
+                  properties: {
+                    feature_type: "address",
+                    name: "Avenida Mato Grosso 123",
+                    full_address: "Avenida Mato Grosso 123, Primavera do Leste - Mato Grosso, Brasil",
+                    context: {
+                      address: { street_name: "Avenida Mato Grosso", address_number: "123" },
+                      place: { name: "Primavera do Leste" },
+                      region: { region_code: "MT" },
+                      country: { country_code: "BR" },
+                    },
+                  },
+                },
+              ],
+            }),
+          } as Response;
+        }
+
+        if (urlStr.includes("photon.komoot.io")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              type: "FeatureCollection",
+              features: [
+                {
+                  type: "Feature",
+                  geometry: { type: "Point", coordinates: [-54.297523, -15.557225] },
+                  properties: {
+                    name: "Rua das Flores",
+                    district: "Centro",
+                    city: "Primavera do Leste",
+                    osm_id: 112233,
+                  },
+                },
+              ],
+            }),
+          } as Response;
+        }
+
+        return { ok: true, status: 200, json: async () => [] } as Response;
+      });
+
+      const suggestions = await searchAddressSuggestions("Rua das Flores, 123");
+      expect(suggestions.some((s) => s.street.includes("Mato Grosso"))).toBe(false);
+      expect(suggestions.some((s) => s.street === "Rua das Flores")).toBe(true);
+      expect(suggestions[0].number).toBe("123");
+
+      fetchSpy.mockRestore();
+    });
+
+    it("deve rejeitar ruas aleatórias com número predial 10 ao buscar 'Rua 10' e priorizar 'Rua 10 de Julho'", async () => {
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input: any) => {
+        const urlStr = String(input);
+
+        if (urlStr.includes("api.mapbox.com")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              type: "FeatureCollection",
+              features: [
+                {
+                  id: "mb-lesmo-10",
+                  type: "Feature",
+                  geometry: { type: "Point", coordinates: [-54.291546, -15.563671] },
+                  properties: {
+                    feature_type: "address",
+                    name: "Rua Lesmo 10",
+                    context: {
+                      address: { street_name: "Rua Lesmo", address_number: "10" },
+                      place: { name: "Primavera do Leste" },
+                      region: { region_code: "MT" },
+                      country: { country_code: "BR" },
+                    },
+                  },
+                },
+              ],
+            }),
+          } as Response;
+        }
+
+        if (urlStr.includes("photon.komoot.io")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              type: "FeatureCollection",
+              features: [
+                {
+                  type: "Feature",
+                  geometry: { type: "Point", coordinates: [-54.292844, -15.5615582] },
+                  properties: {
+                    name: "Rua 10 de Julho",
+                    district: "Parque Eldorado",
+                    city: "Primavera do Leste",
+                    osm_id: 445566,
+                  },
+                },
+              ],
+            }),
+          } as Response;
+        }
+
+        return { ok: true, status: 200, json: async () => [] } as Response;
+      });
+
+      const suggestions = await searchAddressSuggestions("Rua 10");
+      expect(suggestions.some((s) => s.street.includes("Lesmo"))).toBe(false);
+      expect(suggestions[0].street).toBe("Rua 10 de Julho");
+
+      fetchSpy.mockRestore();
+    });
   });
 });
 

@@ -84,19 +84,24 @@ const DriverGPS = ({
       .replace(/\[[^\]]+\]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
-    const formattedAddress =
-      cleanAddress && !cleanAddress.includes("Primavera do Leste")
-        ? `${cleanAddress}, Primavera do Leste - MT, Brasil`
-        : cleanAddress || "Primavera do Leste - MT, Brasil";
+    const formattedAddress = !cleanAddress
+      ? "Primavera do Leste - MT, Brasil"
+      : !/primavera do leste/i.test(cleanAddress)
+      ? `${cleanAddress}, Primavera do Leste - MT, Brasil`
+      : !/\bMT\b/i.test(cleanAddress)
+      ? `${cleanAddress} - MT, Brasil`
+      : cleanAddress;
+
+    const hasValidCoords = Boolean(coords && isWithinPrimaveraBounds(coords.lat, coords.lng));
 
     if (app === "waze") {
-      if (coords && coords.lat && coords.lng) {
+      if (hasValidCoords && coords) {
         window.open(`https://waze.com/ul?ll=${coords.lat},${coords.lng}&navigate=yes`, "_blank");
       } else {
         window.open(`https://waze.com/ul?q=${encodeURIComponent(formattedAddress)}&navigate=yes`, "_blank");
       }
     } else {
-      if (coords && coords.lat && coords.lng) {
+      if (hasValidCoords && coords) {
         window.open(
           `https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}&travelmode=driving`,
           "_blank"

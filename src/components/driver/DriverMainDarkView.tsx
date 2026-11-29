@@ -156,9 +156,10 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
     }
 
     if (!baseDeliveryLocation && activeRequest.delivery_address) {
-      const fullDelivery = activeRequest.delivery_address.includes("Primavera do Leste")
-        ? activeRequest.delivery_address
-        : `${activeRequest.delivery_address}, Primavera do Leste - MT`;
+      const cleanedDelivery = activeRequest.delivery_address.replace(/\[[^\]]+\]/g, " ").replace(/\s+/g, " ").trim();
+      const fullDelivery = /primavera do leste/i.test(cleanedDelivery)
+        ? cleanedDelivery
+        : `${cleanedDelivery}, Primavera do Leste - MT`;
 
       geocodeAddress(fullDelivery)
         .then((res) => {
@@ -248,12 +249,16 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
       .replace(/\s+/g, " ")
       .trim();
 
-    const targetAddress = rawTargetAddress && !rawTargetAddress.includes("Primavera do Leste")
+    const targetAddress = !rawTargetAddress
+      ? "Primavera do Leste - MT, Brasil"
+      : !/primavera do leste/i.test(rawTargetAddress)
       ? `${rawTargetAddress}, Primavera do Leste - MT, Brasil`
-      : rawTargetAddress || "Primavera do Leste - MT, Brasil";
+      : !/\bMT\b/i.test(rawTargetAddress)
+      ? `${rawTargetAddress} - MT, Brasil`
+      : rawTargetAddress;
 
-    let lat = targetLoc?.lat;
-    let lng = targetLoc?.lng;
+    let lat = targetLoc?.lat && isWithinPrimaveraBounds(targetLoc.lat, targetLoc.lng) ? targetLoc.lat : undefined;
+    let lng = targetLoc?.lng && isWithinPrimaveraBounds(targetLoc.lat, targetLoc.lng) ? targetLoc.lng : undefined;
 
     if ((!lat || !lng) && rawTargetAddress) {
       try {

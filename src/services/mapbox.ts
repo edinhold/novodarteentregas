@@ -529,7 +529,9 @@ export function normalizePrimaveraAddressQuery(rawInput: string): string {
 }
 
 /**
- * Prepara a query de busca garantindo foco em Primavera do Leste - MT - Brasil
+ * Prepara a query de busca garantindo foco em Primavera do Leste - MT - Brasil.
+ * Evita anexar "Mato Grosso" na string de busca da Mapbox v6, pois o motor da Mapbox
+ * interpreta "Mato Grosso" como token de logradouro e retorna falsos positivos na "Avenida Mato Grosso".
  */
 function buildPrimaveraQuery(rawInput: string): string {
   const cleaned = normalizePrimaveraAddressQuery(rawInput);
@@ -537,13 +539,201 @@ function buildPrimaveraQuery(rawInput: string): string {
 
   const lower = cleaned.toLowerCase();
   const hasCity = lower.includes("primavera do leste");
-  const hasState = lower.includes("mato grosso") || /\bmt\b/.test(lower);
 
-  const additions: string[] = [];
-  if (!hasCity) additions.push("Primavera do Leste");
-  if (!hasState) additions.push("Mato Grosso");
+  return hasCity ? cleaned : `${cleaned}, Primavera do Leste`;
+}
 
-  return additions.length > 0 ? `${cleaned}, ${additions.join(", ")}` : cleaned;
+const ADDRESS_STOP_WORDS = new Set([
+  "rua",
+  "avenida",
+  "alameda",
+  "travessa",
+  "rodovia",
+  "estrada",
+  "praca",
+  "beco",
+  "condominio",
+  "residencial",
+  "jardim",
+  "parque",
+  "setor",
+  "bairro",
+  "loteamento",
+  "vila",
+  "primavera",
+  "leste",
+  "mato",
+  "grosso",
+  "brasil",
+  "mt",
+  "de",
+  "da",
+  "do",
+  "das",
+  "dos",
+  "em",
+  "no",
+  "na",
+]);
+
+function normalizeTextForMatch(text: string): string {
+  return (text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function extractSignificantQueryTokens(rawQuery: string, detectedNumber?: string): string[] {
+  const normalized = normalizeTextForMatch(normalizePrimaveraAddressQuery(rawQuery));
+  const rawTokens = normalized
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !ADDRESS_STOP_WORDS.has(t));
+
+  const numNorm = normalizeTextForMatch(detectedNumber || "");
+  const nonNumeric = rawTokens.filter((t) => t !== numNorm && !/^\d+$/.test(t));
+
+  // Se há palavras significativas (ex: "flores" em "Rua das Flores, 123"), usa apenas elas para evitar
+  // que o número da casa cause falsos positivos em outras ruas (ex: "Avenida Mato Grosso 123").
+  if (nonNumeric.length > 0) {
+    return nonNumeric;
+  }
+
+  // Caso contrário (ex: "Rua 10"), mantém o número para casar com o nome da rua ("Rua 10 de Julho")
+  return rawTokens;
+}
+
+function isRelevantAddressCandidate(
+  item: MapboxParsedAddress,
+  rawQuery: string,
+  detectedNumber?: string
+): boolean {
+  const normalizedQuery = normalizeTextForMatch(normalizePrimaveraAddressQuery(rawQuery));
+  if (normalizedQuery === "primavera do leste" || normalizedQuery === "primavera") {
+    return true;
+  }
+
+  const tokens = extractSignificantQueryTokens(rawQuery, detectedNumber);
+  if (tokens.length === 0) {
+    return true;
+  }
+
+  const streetHay = normalizeTextForMatch(item.street);
+  const fullHay = normalizeTextForMatch(`${item.street} ${item.neighborhood} ${item.fullAddress}`);
+
+  // Se todos os tokens são numéricos (ex: "Rua 10"), o número deve aparecer no nome da rua/bairro,
+  // e não apenas no número predial de uma rua aleatória ("Rua Lesmo, 10").
+  const allNumeric = tokens.every((t) => /^\d+$/.test(t));
+  if (allNumeric) {
+    return tokens.some((t) => {
+      const re = new RegExp(`(^|\\b)${t}(\\b|$)`);
+      return re.test(streetHay) || re.test(normalizeTextForMatch(item.neighborhood));
+    });
+  }
+
+  return tokens.some((t) => fullHay.includes(t));
+}
+
+/**
+ * Busca complementar via Photon (Komoot/OSM) com foco geográfico em Primavera do Leste - MT.
+ * Suporta busca por prefixo/aproximação de ruas, avenidas, bairros e condomínios.
+ */
+async function fetchPhotonSuggestions(
+  query: string,
+  limit: number = 8,
+  detectedNumber?: string,
+  signal?: AbortSignal
+): Promise<MapboxParsedAddress[]> {
+  const results: MapboxParsedAddress[] = [];
+  const normalized = normalizePrimaveraAddressQuery(query);
+  if (normalized.length < 3) return results;
+
+  const queryForPhoton = normalized.toLowerCase().includes("primavera do leste")
+    ? normalized
+    : `${normalized} Primavera do Leste`;
+
+  try {
+    const url = new URL("https://photon.komoot.io/api/");
+    url.searchParams.set("q", queryForPhoton);
+    url.searchParams.set("lat", PRIMAVERA_DO_LESTE.CENTER_LAT_LNG.lat.toString());
+    url.searchParams.set("lon", PRIMAVERA_DO_LESTE.CENTER_LAT_LNG.lng.toString());
+    url.searchParams.set("bbox", PRIMAVERA_DO_LESTE.BBOX.join(","));
+    url.searchParams.set("limit", limit.toString());
+
+    const res = await fetch(url.toString(), {
+      signal,
+      headers: { Accept: "application/json" },
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data?.features)) {
+        for (const feat of data.features) {
+          const coords = feat?.geometry?.coordinates;
+          if (!Array.isArray(coords) || coords.length < 2) continue;
+          const lngNum = Number(coords[0]);
+          const latNum = Number(coords[1]);
+          if (!isValidCoordinate(latNum, lngNum) || !isWithinPrimaveraBounds(latNum, lngNum)) {
+            continue;
+          }
+
+          const props = feat.properties || {};
+          const cityName = normalizeTextForMatch(props.city || props.county || "");
+          if (cityName && !cityName.includes("primavera")) {
+            continue;
+          }
+
+          const road = (props.name || props.street || props.district || props.locality || "").trim();
+          if (!road) continue;
+
+          const suburb = (props.district || props.locality || "").trim();
+          const hNum = (props.housenumber || detectedNumber || "").trim();
+          const cat = detectLocationCategory(road, `${road} ${suburb}`, props.type, {
+            osmClass: props.osm_key,
+            osmType: props.osm_value,
+          });
+          const fType =
+            cat.type === "neighborhood"
+              ? "neighborhood"
+              : cat.type === "condominium" || cat.type === "commercial"
+              ? "locality"
+              : "address";
+
+          results.push({
+            fullAddress: `${road}${hNum ? ", " + hNum : ""}${
+              suburb && suburb.toLowerCase() !== road.toLowerCase() ? ", " + suburb : ""
+            }, Primavera do Leste - MT`,
+            street: road,
+            number: hNum,
+            neighborhood: suburb.toLowerCase() === road.toLowerCase() ? "" : suburb,
+            city: "Primavera do Leste",
+            state: "Mato Grosso",
+            stateCode: "MT",
+            country: "Brasil",
+            postalCode: props.postcode || "",
+            coordinates: { latitude: latNum, longitude: lngNum },
+            lngLat: [lngNum, latNum],
+            mapboxId: `photon-${props.osm_id || Math.random().toString(36).substring(7)}`,
+            featureType: fType,
+            isValidPrimavera: true,
+            placeCategory: cat.type,
+            placeCategoryLabel: cat.badge,
+          });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[PhotonFallback] Erro ao buscar endereços:", err);
+  }
+
+  if (results.length === 0 && detectedNumber) {
+    const streetOnly = query.replace(new RegExp(`[,\\s]*${detectedNumber}\\b`, "i"), "").trim();
+    if (streetOnly.length >= 3 && streetOnly !== query) {
+      return fetchPhotonSuggestions(streetOnly, limit, detectedNumber, signal);
+    }
+  }
+
+  return results;
 }
 
 /**
@@ -558,7 +748,9 @@ async function fetchNominatimSuggestions(
   const results: MapboxParsedAddress[] = [];
   try {
     const normalized = normalizePrimaveraAddressQuery(query);
-    const nomQuery = `${normalized}, Primavera do Leste, Mato Grosso, Brasil`;
+    const nomQuery = normalized.toLowerCase().includes("primavera do leste")
+      ? normalized
+      : `${normalized}, Primavera do Leste, MT`;
     const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&namedetails=1&extratags=1&countrycodes=br&viewbox=${encodeURIComponent(
       PRIMAVERA_DO_LESTE.NOMINATIM_VIEWBOX
     )}&bounded=1&limit=${limit}&q=${encodeURIComponent(nomQuery)}`;
@@ -646,6 +838,23 @@ async function fetchNominatimSuggestions(
   return results;
 }
 
+async function fetchOsmComplementarySuggestions(
+  query: string,
+  limit: number,
+  detectedNumber?: string,
+  signal?: AbortSignal
+): Promise<MapboxParsedAddress[]> {
+  const [photonRes, nomRes] = await Promise.allSettled([
+    fetchPhotonSuggestions(query, limit, detectedNumber, signal),
+    fetchNominatimSuggestions(query, limit, detectedNumber, signal),
+  ]);
+
+  const combined: MapboxParsedAddress[] = [];
+  if (photonRes.status === "fulfilled") combined.push(...photonRes.value);
+  if (nomRes.status === "fulfilled") combined.push(...nomRes.value);
+  return combined;
+}
+
 /**
  * 1. AUTOCOMPLETE & BUSCA DE SUGESTÕES (Mapbox Geocoding v6 Forward + OpenStreetMap Fallback)
  */
@@ -669,7 +878,8 @@ export async function searchAddressSuggestions(
   const limit = options.limit || 8;
 
   if (!token) {
-    return fetchNominatimSuggestions(trimmed, limit, detectedNumber, options.signal);
+    const osm = await fetchOsmComplementarySuggestions(trimmed, limit, detectedNumber, options.signal);
+    return osm.filter((item) => isRelevantAddressCandidate(item, trimmed, detectedNumber)).slice(0, limit);
   }
 
   const url = new URL(MAPBOX_GEOCODE_FORWARD_URL);
@@ -699,8 +909,9 @@ export async function searchAddressSuggestions(
     clearTimeout(timeoutId);
 
     if (!response.ok) {
-      console.warn(`[searchAddressSuggestions] Mapbox retornou status ${response.status}, usando Nominatim.`);
-      return fetchNominatimSuggestions(trimmed, limit, detectedNumber, activeSignal);
+      console.warn(`[searchAddressSuggestions] Mapbox retornou status ${response.status}, usando Photon + Nominatim.`);
+      const osm = await fetchOsmComplementarySuggestions(trimmed, limit, detectedNumber, activeSignal);
+      return osm.filter((item) => isRelevantAddressCandidate(item, trimmed, detectedNumber)).slice(0, limit);
     }
 
     const data = (await response.json()) as MapboxGeocodeResponse;
@@ -709,7 +920,7 @@ export async function searchAddressSuggestions(
     if (data && Array.isArray(data.features)) {
       for (const feature of data.features) {
         const parsed = parseMapboxFeature(feature, detectedNumber);
-        if (parsed.isValidPrimavera) {
+        if (parsed.isValidPrimavera && isRelevantAddressCandidate(parsed, trimmed, detectedNumber)) {
           parsedList.push(parsed);
         }
       }
@@ -748,7 +959,7 @@ export async function searchAddressSuggestions(
             if (streetData && Array.isArray(streetData.features)) {
               for (const feature of streetData.features) {
                 const parsed = parseMapboxFeature(feature, detectedNumber);
-                if (parsed.isValidPrimavera) {
+                if (parsed.isValidPrimavera && isRelevantAddressCandidate(parsed, streetOnly, detectedNumber)) {
                   parsedList.push(parsed);
                 }
               }
@@ -760,12 +971,13 @@ export async function searchAddressSuggestions(
       }
     }
 
-    // Sempre complementa com Nominatim (OSM) para condomínios, ruas e bairros de Primavera do Leste
+    // Sempre complementa com Photon + Nominatim (OSM) para condomínios, ruas e bairros de Primavera do Leste
     // quando houver menos de `limit` resultados específicos (não genéricos de cidade)
     const specificCount = parsedList.filter((p) => p.featureType !== "place").length;
     if (specificCount < limit) {
-      const nomFallbacks = await fetchNominatimSuggestions(trimmed, limit, detectedNumber, activeSignal);
-      for (const n of nomFallbacks) {
+      const osmFallbacks = await fetchOsmComplementarySuggestions(trimmed, limit, detectedNumber, activeSignal);
+      for (const n of osmFallbacks) {
+        if (!isRelevantAddressCandidate(n, trimmed, detectedNumber)) continue;
         const already = parsedList.some(
           (p) => Math.abs(p.coordinates.latitude - n.coordinates.latitude) < 0.0005 &&
                  Math.abs(p.coordinates.longitude - n.coordinates.longitude) < 0.0005 &&
@@ -789,17 +1001,17 @@ export async function searchAddressSuggestions(
         : [];
 
     // Ordena por aderência textual e especificidade (rua/endereço/condomínio/bairro)
-    const queryTokens = normalizedQuery
-      .replace(/[^\p{L}\p{N}\s]/gu, " ")
-      .split(/\s+/)
-      .filter((t) => t.length >= 2 && t !== "primavera" && t !== "leste" && t !== "mt");
+    const queryTokens = extractSignificantQueryTokens(trimmed, detectedNumber);
+    const normQueryClean = normalizeTextForMatch(normalizePrimaveraAddressQuery(trimmed));
 
     finalResults.sort((a, b) => {
       const score = (item: MapboxParsedAddress) => {
         let s = 0;
-        const hay = `${item.street} ${item.neighborhood} ${item.fullAddress}`.toLowerCase();
+        const streetNorm = normalizeTextForMatch(item.street);
+        const hay = normalizeTextForMatch(`${item.street} ${item.neighborhood} ${item.fullAddress}`);
+        if (streetNorm && normQueryClean.includes(streetNorm)) s += 25;
         for (const tok of queryTokens) {
-          if (item.street.toLowerCase().includes(tok)) s += 15;
+          if (streetNorm.includes(tok)) s += 18;
           else if (hay.includes(tok)) s += 8;
         }
         if (item.featureType === "address" || item.featureType === "secondary_address") s += 10;
@@ -816,8 +1028,9 @@ export async function searchAddressSuggestions(
     if (error?.name === "AbortError") {
       return [];
     }
-    console.warn("[searchAddressSuggestions] Mapbox falhou, ativando fallback Nominatim:", error);
-    return fetchNominatimSuggestions(trimmed, limit, detectedNumber, options.signal);
+    console.warn("[searchAddressSuggestions] Mapbox falhou, ativando fallback Photon + Nominatim:", error);
+    const osm = await fetchOsmComplementarySuggestions(trimmed, limit, detectedNumber, options.signal);
+    return osm.filter((item) => isRelevantAddressCandidate(item, trimmed, detectedNumber)).slice(0, limit);
   }
 }
 

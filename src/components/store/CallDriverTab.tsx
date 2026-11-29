@@ -1322,12 +1322,8 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
       }
     }
 
-    // Se ainda não temos coordenadas ou distância, aplica fallback seguro de Primavera do Leste para não travar o chamado
-    if (!finalLatLng) {
-      finalLatLng = storeLat && storeLng ? [storeLat - 0.005, storeLng + 0.005] : [-15.5595, -54.3079];
-      setDeliveryLatLng(finalLatLng);
-    }
-
+    // Se não conseguimos geocodificar coordenadas exatas, não inventamos coordenadas falsas:
+    // salvamos delivery_lat/delivery_lng como null para o motorista navegar pelo endereço textual completo em Primavera do Leste.
     if (finalDistance <= 0 || !finalDistance) {
       finalDistance = minKm > 0 ? minKm : 1.0;
     }

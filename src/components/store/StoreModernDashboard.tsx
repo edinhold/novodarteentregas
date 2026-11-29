@@ -409,11 +409,11 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       try {
         const formatted: AddressSuggestionItem[] = [];
 
-        // 1. Busca oficial pela Mapbox (Geocoding Forward com foco em Primavera do Leste)
+        // Busca unificada (Mapbox v6 + Photon + Nominatim) com foco estrito em Primavera do Leste - MT
         try {
           const mapboxResults = await searchAddressSuggestions(query, {
             userNumber: streetNumber.trim() || undefined,
-            limit: 6,
+            limit: 8,
           });
 
           if (Array.isArray(mapboxResults) && mapboxResults.length > 0) {
@@ -441,66 +441,15 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
             }
           }
         } catch (mapboxErr) {
-          console.warn("[StoreModernDashboard] Mapbox suggestions failed, tentando fallback:", mapboxErr);
-        }
-
-        // 2. Fallback complementar no Nominatim (OpenStreetMap) caso Mapbox retorne menos de 3 resultados
-        if (formatted.length < 3) {
-          try {
-            const nomQuery = `${normalizePrimaveraAddressQuery(query)}, Primavera do Leste, Mato Grosso, Brasil`;
-            const url = `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=br&viewbox=${encodeURIComponent(
-              PRIMAVERA_DO_LESTE.NOMINATIM_VIEWBOX
-            )}&bounded=1&limit=8&q=${encodeURIComponent(nomQuery)}`;
-            const nomRes = await fetch(url, { headers: { "Accept-Language": "pt-BR" } });
-            if (nomRes.ok) {
-              const nomData = await nomRes.json();
-              if (Array.isArray(nomData)) {
-                for (const n of nomData) {
-                  const addr = n.address || {};
-                  const road = addr.road || addr.pedestrian || addr.suburb || n.display_name.split(",")[0];
-                  const suburb = addr.suburb || addr.neighbourhood || addr.city_district || "";
-                  const houseNum = addr.house_number || "";
-                  const latNum = parseFloat(n.lat);
-                  const lngNum = parseFloat(n.lon);
-                  if (!isNaN(latNum) && !isNaN(lngNum)) {
-                    const alreadyExists = formatted.some(f => Math.abs(f.lat - latNum) < 0.0008 && Math.abs(f.lng - lngNum) < 0.0008);
-                    if (!alreadyExists) {
-                      const cat = detectLocationCategory(road, n.display_name, n.type, {
-                        osmClass: n.class,
-                        osmType: n.type,
-                      });
-                      formatted.push({
-                        id: `nom-${n.place_id || n.osm_id}`,
-                        title: houseNum ? `${road}, ${houseNum}` : road,
-                        subtitle: [suburb, "Primavera do Leste"].filter(Boolean).join(" • "),
-                        fullAddress: n.display_name,
-                        street: road,
-                        number: houseNum,
-                        neighborhood: suburb,
-                        lat: latNum,
-                        lng: lngNum,
-                        placeCategory: cat.type,
-                        placeCategoryLabel: cat.badge,
-                      });
-                    }
-                  }
-                }
-              }
-            }
-          } catch (nomErr) {
-            console.warn("[StoreModernDashboard] Nominatim fallback failed:", nomErr);
-          }
+          console.warn("[StoreModernDashboard] Busca de sugestões falhou:", mapboxErr);
         }
 
         setAddressSuggestions(formatted);
         setShowSuggestions(formatted.length > 0);
 
-        // Auto-fixa as coordenadas de entrega na primeira sugestão encontrada caso o lojista ainda não tenha marcado no mapa
-        if (formatted.length > 0) {
+        // Auto-fixa as coordenadas de entrega na primeira sugestão válida em Primavera do Leste
+        if (formatted.length > 0 && isWithinPrimaveraBounds(formatted[0].lat, formatted[0].lng)) {
           setDeliveryCoordinates({ lat: formatted[0].lat, lng: formatted[0].lng });
-          if (!streetNumber && formatted[0].number) {
-            setStreetNumber(formatted[0].number);
-          }
         }
       } catch (err) {
         console.warn("[StoreModernDashboard] Erro geral ao buscar endereços:", err);
@@ -975,7 +924,19 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
   const [activeRequestCoords, setActiveRequestCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   useEffect(() => {
-    if (!displayMapRequest?.delivery_address) {
+    if (!displayMapRequest) {
+      setActiveRequestCoords(null);
+      return;
+    }
+
+    const reqLat = Number(displayMapRequest.delivery_lat);
+    const reqLng = Number(displayMapRequest.delivery_lng);
+    if (isValidCoordinate(reqLat, reqLng) && isWithinPrimaveraBounds(reqLat, reqLng)) {
+      setActiveRequestCoords({ lat: reqLat, lng: reqLng });
+      return;
+    }
+
+    if (!displayMapRequest.delivery_address) {
       setActiveRequestCoords(null);
       return;
     }
@@ -985,7 +946,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
         if (!isCancelled && parsed?.coordinates) {
           const lat = Number(parsed.coordinates.latitude);
           const lng = Number(parsed.coordinates.longitude);
-          if (isValidCoordinate(lat, lng)) {
+          if (isValidCoordinate(lat, lng) && isWithinPrimaveraBounds(lat, lng)) {
             setActiveRequestCoords({ lat, lng });
           }
         }
@@ -995,7 +956,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     return () => {
       isCancelled = true;
     };
-  }, [displayMapRequest?.id, displayMapRequest?.delivery_address]);
+  }, [displayMapRequest?.id, displayMapRequest?.delivery_lat, displayMapRequest?.delivery_lng, displayMapRequest?.delivery_address]);
 
   // Coordenadas de entrega da corrida exibida no mini-mapa
   const miniMapRef = useRef<HTMLDivElement>(null);
@@ -1043,11 +1004,8 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     if (activeRequestCoords && isValidCoordinate(activeRequestCoords.lat, activeRequestCoords.lng)) {
       return activeRequestCoords;
     }
-    if (storeCoords && isValidCoordinate(storeCoords.lat, storeCoords.lng)) {
-      return { lat: storeCoords.lat + 0.008, lng: storeCoords.lng + 0.009 };
-    }
     return null;
-  }, [deliveryCoordinates, activeRequestCoords, storeCoords]);
+  }, [deliveryCoordinates, activeRequestCoords]);
 
   return (
     <div className={`flex flex-col flex-1 w-full min-h-screen transition-colors duration-300 ${isDark ? "bg-[#0d0d0f] text-white" : "bg-slate-50 text-zinc-900"}`}>
