@@ -102,7 +102,8 @@ public class PedidoNotificationExtension implements INotificationServiceExtensio
             .setAutoCancel(true)
             .setOngoing(true)
             .setContentIntent(fullScreenPendingIntent)
-            .setFullScreenIntent(fullScreenPendingIntent, true);
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .addAction(0, "Abrir e Aceitar", fullScreenPendingIntent);
 
         Notification builtNotification = builder.build();
         builtNotification.flags |= Notification.FLAG_INSISTENT;

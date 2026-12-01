@@ -1,0 +1,126 @@
+{
+  "project_info": {
+    "project_number": "621179776636",
+    "project_id": "escola-bd072",
+    "storage_bucket": "escola-bd072.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:621179776636:android:fb42ed010576a170ec23f9",
+        "android_client_info": {
+          "package_name": "com.duarteentregas.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA1cTiu0Iji4wdqHUQ1G8nhUc4obcCbMuE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:621179776636:android:2ccf52542ed5d921ec23f9",
+        "android_client_info": {
+          "package_name": "duarteentregas.lovable.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA1cTiu0Iji4wdqHUQ1G8nhUc4obcCbMuE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:621179776636:android:3f49e40db8d875d7ec23f9",
+        "android_client_info": {
+          "package_name": "duarteentregas.vercel.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA1cTiu0Iji4wdqHUQ1G8nhUc4obcCbMuE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:621179776636:android:406d0755e7febe30ec23f9",
+        "android_client_info": {
+          "package_name": "duarteentregassistemadetransportemultimodal418028618744uswest1.run.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA1cTiu0Iji4wdqHUQ1G8nhUc4obcCbMuE"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "621179776636-82ci4tnn1gc9nredm3etfed1q6jneasq.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

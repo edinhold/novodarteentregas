@@ -1,4 +1,6 @@
+import { Capacitor } from "@capacitor/core";
 import { supabase } from "@/integrations/supabase/client";
+import { registrarUsuarioAlertaNativo, verificarPermissoesCriticasAlerta } from "@/lib/pedidoAlerta";
 
 declare global {
   interface Window {
@@ -22,6 +24,9 @@ export const ONESIGNAL_APP_ID =
   import.meta.env.VITE_ONESIGNAL_APP_ID || "4f68f47f-63ee-4326-8f98-e63514f2b154";
 
 export function detectPlatform(): PushPlatform {
+  if (Capacitor.isNativePlatform()) {
+    return Capacitor.getPlatform() === "ios" ? "ios" : "android_apk";
+  }
   const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
   const isMedian = typeof window !== "undefined" && typeof (window as any).isMedianApp === "function" ? (window as any).isMedianApp() : /median|gonative/i.test(ua);
   if (isMedian) return "android_apk";
@@ -221,6 +226,23 @@ async function registerDeviceWithBackend(
 export async function enablePush(userId: string, profileType = "driver"): Promise<PushState> {
   const platform = detectPlatform();
 
+  if (Capacitor.isNativePlatform()) {
+    await verificarPermissoesCriticasAlerta();
+    const nativeRes = await registrarUsuarioAlertaNativo(userId);
+    const perm = nativeRes?.permission ? "granted" : "default";
+    const subId = nativeRes?.subscriptionId || null;
+    if (subId && userId) {
+      await registerDeviceWithBackend(userId, subId, perm);
+    }
+    return {
+      supported: true,
+      platform,
+      permission: perm as any,
+      subscriptionId: subId,
+      externalId: userId,
+    };
+  }
+
   try {
     await initPush();
 
@@ -302,6 +324,22 @@ export async function syncCurrentSubscription(userId?: string, profileType = "dr
       permission: "default",
       subscriptionId: null,
       externalId: null,
+    };
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    const nativeRes = await registrarUsuarioAlertaNativo(uid);
+    const perm = nativeRes?.permission ? "granted" : "default";
+    const subId = nativeRes?.subscriptionId || null;
+    if (subId) {
+      await registerDeviceWithBackend(uid, subId, perm);
+    }
+    return {
+      supported: true,
+      platform,
+      permission: perm as any,
+      subscriptionId: subId,
+      externalId: uid,
     };
   }
 
