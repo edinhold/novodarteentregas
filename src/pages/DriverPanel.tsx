@@ -16,6 +16,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { isToday, isThisWeek, isThisMonth } from "date-fns";
 import { playNotificationSound, playUrgentNotification, startDeliveryRingtone, stopDeliveryRingtone, playStandbyAlert, startStandbyMode, stopStandbyMode, resumeAudioContext, setNotificationVolume, setStandbyInterval, setStandbyGate } from "@/lib/notificationSound";
+import { verificarPermissoesCriticasAlerta, pararToqueAlerta } from "@/lib/pedidoAlerta";
 import DriverGPS from "@/components/driver/DriverGPS";
 import { useGPSTracking } from "@/hooks/useGPSTracking";
 import DriverNotificationSettings from "@/components/driver/DriverNotificationSettings";
@@ -680,6 +681,7 @@ const DriverPanel = () => {
     };
 
     setOnline(true);
+    void verificarPermissoesCriticasAlerta();
     const interval = setInterval(() => setOnline(true), 30000); // Heartbeat 30s
 
     const handleVisibility = () => setOnline(true);
@@ -718,6 +720,7 @@ const DriverPanel = () => {
         } else {
           setOrderUnavailableMsg(null);
           setSelectedNotificationOrder(data);
+          void pararToqueAlerta();
         }
       } catch (err) {
         console.warn("[DriverPanel] Erro ao consultar pedido da notificação:", err);
@@ -782,6 +785,7 @@ const DriverPanel = () => {
 
       stopDeliveryRingtone(requestId);
       stopDeliveryRingtone();
+      void pararToqueAlerta();
       void cancelDeliveryNotification(requestId);
       setSelectedNotificationOrder(null);
       setOrderUnavailableMsg(null);
@@ -1521,6 +1525,7 @@ const DriverPanel = () => {
                                 <Button variant="outline" size="sm" onClick={() => {
                                   setRejectedIds((prev) => [...prev, r.id]);
                                   stopDeliveryRingtone(r.id);
+                                  void pararToqueAlerta();
                                   toast.info("Entrega recusada. Continuará disponível para outros motoristas.");
                                 }}>
                                   Recusar
@@ -2066,6 +2071,7 @@ const DriverPanel = () => {
             <AlertDialogCancel
               disabled={!!acceptingId}
               onClick={() => {
+                void pararToqueAlerta();
                 setSelectedNotificationOrder(null);
                 if (pedidoParam) setSearchParams({}, { replace: true });
               }}
