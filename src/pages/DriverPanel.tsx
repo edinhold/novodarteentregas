@@ -272,11 +272,21 @@ const DriverPanel = () => {
     driverId: effectiveDriverProfile?.id
   });
 
-  // Load PIX info from profile
+  // Load PIX info from profile without overwriting unsaved edits on background refetches
+  const pixSyncedRef = useRef(false);
   useEffect(() => {
-    if (effectiveDriverProfile) {
-      setPixKey((effectiveDriverProfile as any).pix_key || "");
-      setPixKeyType((effectiveDriverProfile as any).pix_key_type || "cpf");
+    const dbPixKey = (effectiveDriverProfile as any)?.pix_key;
+    const dbPixType = (effectiveDriverProfile as any)?.pix_key_type;
+    if (effectiveDriverProfile && (!pixSyncedRef.current || dbPixKey)) {
+      if (dbPixKey) {
+        setPixKey((prev) => (prev ? prev : dbPixKey));
+        setPixKeyType(dbPixType || "cpf");
+        pixSyncedRef.current = true;
+      } else if (!pixSyncedRef.current) {
+        setPixKey("");
+        setPixKeyType(dbPixType || "cpf");
+        pixSyncedRef.current = true;
+      }
     }
   }, [effectiveDriverProfile]);
 
@@ -895,22 +905,43 @@ const DriverPanel = () => {
     }
   };
 
-  const savePixKey = async () => {
-    if (!effectiveDriverProfile || !pixKey.trim()) return;
-    setSavingPix(true);
-    try {
-      const { error } = await supabase.from("drivers").update({
-        pix_key: pixKey.trim(),
-        pix_key_type: pixKeyType,
-      } as any).eq("id", effectiveDriverProfile.id);
-      if (error) throw error;
-      toast.success("Chave PIX salva!");
+  const persistPixKeyToProfile = async (key: string, keyType: string) => {
+    if (!user?.id && !effectiveDriverProfile?.id) return;
+    const filter =
+      user?.id && effectiveDriverProfile?.id && user.id !== effectiveDriverProfile.id
+        ? `id.eq.${effectiveDriverProfile.id},user_id.eq.${user.id}`
+        : user?.id
+        ? `user_id.eq.${user.id}`
+        : `id.eq.${effectiveDriverProfile!.id}`;
+
+    const { error } = await supabase
+      .from("drivers")
+      .update({
+        pix_key: key,
+        pix_key_type: keyType,
+      } as any)
+      .or(filter);
+    if (error) throw error;
+
+    if (effectiveDriverProfile) {
       setCachedDriverProfile({
         ...effectiveDriverProfile,
-        pix_key: pixKey.trim(),
-        pix_key_type: pixKeyType,
+        pix_key: key,
+        pix_key_type: keyType,
       });
-      queryClient.invalidateQueries({ queryKey: ["my-driver-profile"] });
+    }
+    queryClient.invalidateQueries({ queryKey: ["my-driver-profile"] });
+  };
+
+  const savePixKey = async () => {
+    if (!effectiveDriverProfile || !pixKey.trim()) {
+      toast.error("Informe uma chave PIX válida");
+      return;
+    }
+    setSavingPix(true);
+    try {
+      await persistPixKeyToProfile(pixKey.trim(), pixKeyType);
+      toast.success("Chave PIX salva!");
     } catch (err: any) {
       toast.error(err.message || "Erro ao salvar");
     } finally {
@@ -926,15 +957,27 @@ const DriverPanel = () => {
       return;
     }
 
-    if (!pixKey.trim()) {
+    const trimmedPix = pixKey.trim();
+    if (!trimmedPix) {
       toast.error("Cadastre sua chave PIX primeiro");
       return;
     }
 
     setWithdrawing(true);
     try {
-      const { error } = await (supabase as any).rpc("request_withdrawal");
+      // Garante que a chave PIX digitada esteja salva na tabela drivers antes da RPC validar v_pix_key
+      const savedPix = ((effectiveDriverProfile as any)?.pix_key || "").trim();
+      const savedPixType = (effectiveDriverProfile as any)?.pix_key_type || "cpf";
+      if (savedPix !== trimmedPix || savedPixType !== pixKeyType) {
+        await persistPixKeyToProfile(trimmedPix, pixKeyType);
+      }
+
+      const { data: rpcData, error } = await (supabase as any).rpc("request_withdrawal");
       if (error) throw error;
+      if (rpcData && rpcData.success === false) {
+        throw new Error(rpcData.message || "Erro ao solicitar saque");
+      }
+
       toast.success(
         isPaymentDay
           ? `Solicitação de saque enviada! (Taxa de manutenção: R$ ${fixedFee.toFixed(2)})`
@@ -942,8 +985,9 @@ const DriverPanel = () => {
       );
       queryClient.invalidateQueries({ queryKey: ["my-withdrawals"] });
       queryClient.invalidateQueries({ queryKey: ["my-earnings"] });
+      queryClient.invalidateQueries({ queryKey: ["my-driver-profile"] });
     } catch (err: any) {
-      toast.error(err.message || "Erro ao solicitar saque");
+      toast.error(err?.message || "Erro ao solicitar saque");
     } finally {
       setWithdrawing(false);
     }
