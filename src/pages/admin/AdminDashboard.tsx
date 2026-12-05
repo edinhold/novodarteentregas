@@ -4,11 +4,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase, createFreshChannel } from "@/integrations/supabase/client";
 import { useCategories } from "@/hooks/useData";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Table, TableHeader, TableRow, TableHead, TableBody, TableCell } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Store, Package, ShoppingCart, TrendingUp, ArrowLeft, Pencil, Trash2, Truck, Users, Settings, Ticket, DollarSign, ShieldCheck, MessageSquare, KeyRound, UserCheck, Map as MapIcon, ChevronLeft, ChevronRight, PanelLeft, Shield, Bell } from "lucide-react";
+import { Store, Package, ShoppingCart, TrendingUp, ArrowLeft, Pencil, Trash2, Truck, Users, Settings, Ticket, DollarSign, ShieldCheck, MessageSquare, KeyRound, UserCheck, Map as MapIcon, ChevronLeft, ChevronRight, PanelLeft, Shield, Bell, Check, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import RestaurantForm from "@/components/admin/RestaurantForm";
@@ -98,33 +99,114 @@ const AdminDashboard = () => {
     return () => { isMounted = false; };
   }, [navigate]);
 
+  const [processingWithdrawalId, setProcessingWithdrawalId] = useState<string | null>(null);
+
+  const { data: pendingWithdrawals = [] } = useQuery({
+    queryKey: ["admin-pending-withdrawals"],
+    queryFn: async () => {
+      const { data: reqs, error } = await supabase
+        .from("withdrawal_requests")
+        .select("*")
+        .eq("status", "pending")
+        .order("created_at", { ascending: false });
+      if (error || !reqs || reqs.length === 0) return [];
+
+      const driverIds = Array.from(
+        new Set(reqs.flatMap((r: any) => [r.driver_id, r.driver_user_id]).filter(Boolean))
+      );
+      let driversList: any[] = [];
+      if (driverIds.length > 0) {
+        const { data: drvs } = await supabase
+          .from("drivers")
+          .select("id, user_id, full_name, phone")
+          .or(`id.in.(${driverIds.join(",")}),user_id.in.(${driverIds.join(",")})`);
+        if (drvs) driversList = drvs;
+      }
+
+      return reqs.map((w: any) => {
+        const drv = driversList.find((d) => d.id === w.driver_id || d.user_id === w.driver_user_id);
+        return {
+          ...w,
+          driver_name: drv?.full_name || "Motorista",
+          driver_phone: drv?.phone || "",
+        };
+      });
+    },
+    enabled: authChecked,
+    refetchInterval: 15000,
+  });
+
+  const handleWithdrawalDecision = async (withdrawalId: string, decision: "approved" | "rejected") => {
+    if (processingWithdrawalId) return;
+    setProcessingWithdrawalId(withdrawalId);
+    try {
+      const { error } = await supabase
+        .from("withdrawal_requests")
+        .update({
+          status: decision,
+          processed_at: new Date().toISOString(),
+        })
+        .eq("id", withdrawalId)
+        .eq("status", "pending");
+
+      if (error) throw error;
+
+      toast.success(
+        decision === "approved"
+          ? "Solicitação de saque aceita com sucesso!"
+          : "Solicitação de saque recusada."
+      );
+
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-pending-withdrawals"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-withdrawals"] }),
+        queryClient.invalidateQueries({ queryKey: ["financial-withdrawals"] }),
+        queryClient.invalidateQueries({ queryKey: ["financial-driver-earnings"] }),
+        queryClient.invalidateQueries({ queryKey: ["admin-drivers-financial"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-withdrawals"] }),
+      ]);
+    } catch (err: any) {
+      toast.error(err?.message || "Erro ao processar solicitação de saque.");
+    } finally {
+      setProcessingWithdrawalId(null);
+    }
+  };
+
   // Realtime: notify admin on new withdrawal requests
   useEffect(() => {
     if (!authChecked) return;
     const channel = createFreshChannel("admin-withdrawal-notifications")
       .on(
         "postgres_changes",
-        { event: "INSERT", schema: "public", table: "withdrawal_requests" },
+        { event: "*", schema: "public", table: "withdrawal_requests" },
         async (payload) => {
-          const w = payload.new as any;
-          playUrgentNotification();
-          // Fetch driver name for richer notification
-          let driverName = "Motorista";
-          try {
-            const { data: drv } = await supabase
-              .from("drivers")
-              .select("full_name")
-              .eq("user_id", w.driver_user_id)
-              .maybeSingle();
-            if (drv?.full_name) driverName = drv.full_name;
-          } catch {
-            /* ignore */
+          if (payload.eventType === "INSERT") {
+            const w = payload.new as any;
+            playUrgentNotification();
+            // Fetch driver name for richer notification
+            let driverName = "Motorista";
+            try {
+              const { data: drv } = await supabase
+                .from("drivers")
+                .select("full_name")
+                .eq("user_id", w.driver_user_id)
+                .maybeSingle();
+              if (drv?.full_name) driverName = drv.full_name;
+            } catch {
+              /* ignore */
+            }
+            toast.info(`💰 Nova solicitação de saque`, {
+              description: `${driverName} solicitou R$ ${Number(w.amount).toFixed(2)} • PIX: ${w.pix_key}`,
+              duration: 15000,
+              action: {
+                label: "Ver Saques",
+                onClick: () => setActiveTab("financial"),
+              },
+            });
           }
-          toast.info(`💰 Nova solicitação de saque`, {
-            description: `${driverName} solicitou R$ ${Number(w.amount).toFixed(2)} • PIX: ${w.pix_key}`,
-            duration: 15000,
-          });
+          queryClient.invalidateQueries({ queryKey: ["admin-pending-withdrawals"] });
           queryClient.invalidateQueries({ queryKey: ["admin-withdrawals"] });
+          queryClient.invalidateQueries({ queryKey: ["financial-withdrawals"] });
           queryClient.invalidateQueries({ queryKey: ["admin-drivers-financial"] });
         }
       )
@@ -282,10 +364,96 @@ const AdminDashboard = () => {
               onClick={() => navigate("/")} 
             />
             <h1 className="font-bold text-lg flex-1 truncate">Painel Administrativo</h1>
+            {pendingWithdrawals.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setActiveTab("financial")}
+                className="relative gap-1.5 border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20"
+                title="Solicitações de saque pendentes"
+              >
+                <Bell className="w-4 h-4 animate-bounce" />
+                <span className="hidden sm:inline text-xs font-semibold">Saques</span>
+                <Badge className="h-5 min-w-5 px-1.5 bg-amber-500 text-white text-[11px]">
+                  {pendingWithdrawals.length}
+                </Badge>
+              </Button>
+            )}
             <ThemeToggle />
           </header>
 
           <main className="p-4 max-w-6xl mx-auto w-full space-y-6">
+            {pendingWithdrawals.length > 0 && (
+              <Card className="border-amber-500/50 bg-amber-500/10 shadow-sm">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm sm:text-base flex items-center justify-between gap-2 text-amber-800 dark:text-amber-300">
+                    <span className="flex items-center gap-2">
+                      <Bell className="w-4 h-4 text-amber-500" />
+                      Solicitações de Saque Pendentes ({pendingWithdrawals.length})
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-xs h-7"
+                      onClick={() => setActiveTab("financial")}
+                    >
+                      Abrir Financeiro
+                    </Button>
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2.5">
+                  {pendingWithdrawals.map((w: any) => (
+                    <div
+                      key={w.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-lg bg-background border border-border/70"
+                    >
+                      <div className="space-y-0.5 text-sm">
+                        <p className="font-bold text-foreground">
+                          {w.driver_name}
+                          <span className="ml-2 text-xs font-normal text-muted-foreground">
+                            • {Number(w.fee_percent || 0) > 0 ? `Antecipação (${w.fee_percent}%)` : "Saque Oficial"}
+                          </span>
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Bruto: <strong>R$ {Number(w.amount || 0).toFixed(2)}</strong> • Taxa:{" "}
+                          <strong className="text-destructive">- R$ {Number(w.fee_amount || 0).toFixed(2)}</strong> •{" "}
+                          Líquido a pagar:{" "}
+                          <strong className="text-emerald-600 dark:text-emerald-400">
+                            R$ {Number(w.net_amount || 0).toFixed(2)}
+                          </strong>
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          PIX ({String(w.pix_key_type || "cpf").toUpperCase()}):{" "}
+                          <span className="font-mono font-medium text-foreground">{w.pix_key}</span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          size="sm"
+                          variant="default"
+                          disabled={processingWithdrawalId === w.id}
+                          onClick={() => handleWithdrawalDecision(w.id, "approved")}
+                          className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1"
+                        >
+                          <Check className="w-4 h-4" />
+                          {processingWithdrawalId === w.id ? "..." : "Aceitar"}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={processingWithdrawalId === w.id}
+                          onClick={() => handleWithdrawalDecision(w.id, "rejected")}
+                          className="gap-1"
+                        >
+                          <X className="w-4 h-4" />
+                          Recusar
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
+            )}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               {stats.map((stat) => (
                 <Card key={stat.label} className="border-border/50">

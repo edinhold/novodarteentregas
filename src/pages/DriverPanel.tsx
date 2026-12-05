@@ -1068,6 +1068,10 @@ const DriverPanel = () => {
     () => calculateDriverAvailableBalance(earnings, withdrawals),
     [earnings, withdrawals]
   );
+  const hasPendingWithdrawal = useMemo(
+    () => (withdrawals || []).some((w: any) => w.status === "pending"),
+    [withdrawals]
+  );
 
   // Lista filtrada para o Histórico de Ganhos das Corridas
   const filteredEarnings = earnings.filter((e: any) => {
@@ -1637,6 +1641,94 @@ const DriverPanel = () => {
                     </Card>
                   </div>
 
+                  {/* Solicitar Saque / Antecipação (sempre visível na aba Ganhos e PIX) */}
+                  <Card className="border-accent/30 bg-accent/5">
+                    <CardHeader className="pb-2">
+                      <CardTitle className="text-base flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2">
+                          <Wallet className="w-4 h-4 text-primary" /> Solicitar Saque
+                        </span>
+                        {hasPendingWithdrawal && (
+                          <Badge variant="outline" className="text-[11px] border-amber-500/40 text-amber-600 dark:text-amber-400">
+                            ⏳ Aguardando Admin
+                          </Badge>
+                        )}
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-2.5">
+                      {isPaymentDay ? (
+                        <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3 text-center space-y-1">
+                          <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
+                            🎉 Hoje é {weekdayNames[paymentDay]} (Dia Oficial de Saque)!
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Isento da taxa de antecipação! Cobrada apenas a taxa fixa de{" "}
+                            <strong>R$ {fixedFee.toFixed(2)}</strong> conforme configuração do administrador.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-center space-y-1">
+                          <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                            ⚡ Antecipação de Saque (antes de {weekdayNames[paymentDay]})
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Fora do dia oficial de saque, é descontada a taxa de antecipação de{" "}
+                            <strong>{earlyFeePercent}%</strong> configurada no painel admin.
+                          </p>
+                          <p className="text-[11px] text-muted-foreground italic pt-0.5">
+                            No dia oficial ({weekdayNames[paymentDay]}), a taxa é de apenas R$ {fixedFee.toFixed(2)}.
+                          </p>
+                        </div>
+                      )}
+
+                      <div className="bg-background rounded-lg p-3 space-y-1 border">
+                        <div className="flex justify-between text-sm">
+                          <span>Saldo disponível atual</span>
+                          <span className="font-bold">R$ {pendingBalance.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between text-sm text-muted-foreground">
+                          <span>
+                            {isPaymentDay
+                              ? `Taxa fixa do dia (${weekdayNames[paymentDay]})`
+                              : `Taxa de antecipação (${earlyFeePercent}%)`}
+                          </span>
+                          <span className="font-mono text-destructive">
+                            - R$ {(pendingBalance > 0 ? feeAmountPreview : 0).toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-sm font-bold border-t pt-1.5 mt-1">
+                          <span>Valor líquido a receber</span>
+                          <span className="text-primary text-lg font-mono">
+                            R$ {(pendingBalance > 0 ? netPreview : 0).toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+
+                      {hasPendingWithdrawal && (
+                        <p className="text-xs text-amber-600 dark:text-amber-400 text-center font-medium">
+                          Você já possui uma solicitação de saque pendente. Aguarde a aprovação ou recusa do administrador.
+                        </p>
+                      )}
+
+                      <Button
+                        onClick={requestWithdrawal}
+                        disabled={withdrawing || hasPendingWithdrawal || pendingBalance <= 0}
+                        className="w-full mt-1"
+                        variant="default"
+                      >
+                        {withdrawing
+                          ? "Processando solicitação..."
+                          : hasPendingWithdrawal
+                          ? "Solicitação Pendente no Admin"
+                          : pendingBalance <= 0
+                          ? "Sem Saldo Disponível para Saque"
+                          : isPaymentDay
+                          ? `Solicitar Saque (Receber R$ ${netPreview.toFixed(2)})`
+                          : `Solicitar Antecipação (Receber R$ ${netPreview.toFixed(2)})`}
+                      </Button>
+                    </CardContent>
+                  </Card>
+
                   {/* Earnings Report */}
                   <Card>
                     <CardHeader className="pb-2">
@@ -1705,58 +1797,7 @@ const DriverPanel = () => {
                     </CardContent>
                   </Card>
 
-                  {/* Withdrawal */}
-                  {pendingBalance > 0 && (
-                    <Card className="border-accent/30 bg-accent/5">
-                      <CardHeader className="pb-2">
-                        <CardTitle className="text-base flex items-center gap-2"><Wallet className="w-4 h-4" /> Solicitar Saque</CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-2">
-                        {isPaymentDay ? (
-                          <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-3 text-center space-y-1">
-                            <p className="text-sm font-bold text-emerald-600 dark:text-emerald-400">🎉 Hoje é {weekdayNames[paymentDay]} (Dia Oficial de Saque)!</p>
-                            <p className="text-xs text-muted-foreground">
-                              Solicitação isenta da taxa de adiantamento! Cobrada apenas a taxa de manutenção de <strong>R$ {fixedFee.toFixed(2)}</strong>.
-                            </p>
-                          </div>
-                        ) : (
-                          <div className="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3 text-center space-y-1">
-                            <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
-                              ⚡ Solicitação de Adiantamento
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                              Fora de <strong>{weekdayNames[paymentDay]}</strong> (dia oficial de saque), é cobrada a taxa de adiantamento de <strong>{earlyFeePercent}%</strong>.
-                            </p>
-                            <p className="text-[11px] text-muted-foreground italic pt-0.5">
-                              No dia oficial ({weekdayNames[paymentDay]}), a taxa é de apenas R$ {fixedFee.toFixed(2)} (manutenção).
-                            </p>
-                          </div>
-                        )}
-                        <div className="bg-background rounded-lg p-3 space-y-1 border">
-                          <div className="flex justify-between text-sm">
-                            <span>Saldo disponível</span>
-                            <span className="font-bold">R$ {pendingBalance.toFixed(2)}</span>
-                          </div>
-                          <div className="flex justify-between text-sm text-muted-foreground">
-                            <span>
-                              {isPaymentDay
-                                ? `Taxa de manutenção (${weekdayNames[paymentDay]})`
-                                : `Taxa de adiantamento (${earlyFeePercent}%)`}
-                            </span>
-                            <span className="font-mono text-destructive">- R$ {feeAmountPreview.toFixed(2)}</span>
-                          </div>
-                          <div className="flex justify-between text-sm font-bold border-t pt-1.5 mt-1">
-                            <span>Valor a receber</span>
-                            <span className="text-primary text-lg font-mono">R$ {netPreview.toFixed(2)}</span>
-                          </div>
-                        </div>
-
-                        <Button onClick={requestWithdrawal} disabled={withdrawing} className="w-full mt-2" variant="default">
-                          {withdrawing ? "Processando..." : "Confirmar Solicitação de Saque"}
-                        </Button>
-                      </CardContent>
-                    </Card>
-                  )}
+                  {/* Withdrawal card moved above to always remain visible in Ganhos & PIX */}
 
                   {/* Histórico de Ganhos das Corridas */}
                   <Card>
