@@ -94,6 +94,7 @@ const DriverPanel = () => {
   const [pixKeyType, setPixKeyType] = useState("cpf");
   const [savingPix, setSavingPix] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [withdrawalError, setWithdrawalError] = useState<string | null>(null);
   const [earningsFilter, setEarningsFilter] = useState<"all" | "month" | "today">("month");
   const [earningsDisplayCount, setEarningsDisplayCount] = useState(10);
   const [cancelRequestId, setCancelRequestId] = useState<string | null>(null);
@@ -907,21 +908,41 @@ const DriverPanel = () => {
 
   const persistPixKeyToProfile = async (key: string, keyType: string) => {
     if (!user?.id && !effectiveDriverProfile?.id) return;
-    const filter =
-      user?.id && effectiveDriverProfile?.id && user.id !== effectiveDriverProfile.id
-        ? `id.eq.${effectiveDriverProfile.id},user_id.eq.${user.id}`
-        : user?.id
-        ? `user_id.eq.${user.id}`
-        : `id.eq.${effectiveDriverProfile!.id}`;
 
-    const { error } = await supabase
-      .from("drivers")
-      .update({
-        pix_key: key,
-        pix_key_type: keyType,
-      } as any)
-      .or(filter);
-    if (error) throw error;
+    // Prioriza user_id (compatível com RLS auth.uid() = user_id)
+    if (user?.id) {
+      const { data: updatedRows, error } = await supabase
+        .from("drivers")
+        .update({
+          pix_key: key,
+          pix_key_type: keyType,
+        } as any)
+        .eq("user_id", user.id)
+        .select("id");
+      if (error) throw error;
+
+      if (!updatedRows || updatedRows.length === 0) {
+        if (effectiveDriverProfile?.id && effectiveDriverProfile.id !== user.id) {
+          const { error: fallbackErr } = await supabase
+            .from("drivers")
+            .update({
+              pix_key: key,
+              pix_key_type: keyType,
+            } as any)
+            .eq("id", effectiveDriverProfile.id);
+          if (fallbackErr) throw fallbackErr;
+        }
+      }
+    } else if (effectiveDriverProfile?.id) {
+      const { error } = await supabase
+        .from("drivers")
+        .update({
+          pix_key: key,
+          pix_key_type: keyType,
+        } as any)
+        .eq("id", effectiveDriverProfile.id);
+      if (error) throw error;
+    }
 
     if (effectiveDriverProfile) {
       setCachedDriverProfile({
@@ -939,6 +960,7 @@ const DriverPanel = () => {
       return;
     }
     setSavingPix(true);
+    setWithdrawalError(null);
     try {
       await persistPixKeyToProfile(pixKey.trim(), pixKeyType);
       toast.success("Chave PIX salva!");
@@ -950,16 +972,21 @@ const DriverPanel = () => {
   };
 
   const requestWithdrawal = async () => {
+    setWithdrawalError(null);
     const totalPending = calculateDriverAvailableBalance(earnings, withdrawals);
 
     if (totalPending <= 0) {
-      toast.error("Sem saldo disponível para saque no mês atual");
+      const msg = "Sem saldo disponível para saque no mês atual.";
+      setWithdrawalError(msg);
+      toast.error(msg);
       return;
     }
 
     const trimmedPix = pixKey.trim();
     if (!trimmedPix) {
-      toast.error("Cadastre sua chave PIX primeiro");
+      const msg = "Informe e salve sua chave PIX antes de solicitar o saque.";
+      setWithdrawalError(msg);
+      toast.error(msg);
       return;
     }
 
@@ -972,22 +999,40 @@ const DriverPanel = () => {
         await persistPixKeyToProfile(trimmedPix, pixKeyType);
       }
 
-      const { data: rpcData, error } = await (supabase as any).rpc("request_withdrawal");
+      let { data: rpcData, error } = await (supabase as any).rpc("request_withdrawal");
+
+      // Se a RPC não encontrou saldo em driver_earnings, sincroniza a carteira e tenta novamente
+      if (error && /sem saldo disponível/i.test(error.message || "")) {
+        try {
+          await (supabase as any).rpc("sync_driver_wallet_integrity");
+          const retry = await (supabase as any).rpc("request_withdrawal");
+          rpcData = retry.data;
+          error = retry.error;
+        } catch {
+          // Mantém erro original se sync falhar
+        }
+      }
+
       if (error) throw error;
       if (rpcData && rpcData.success === false) {
         throw new Error(rpcData.message || "Erro ao solicitar saque");
       }
 
+      setWithdrawalError(null);
       toast.success(
         isPaymentDay
-          ? `Solicitação de saque enviada! (Taxa de manutenção: R$ ${fixedFee.toFixed(2)})`
+          ? `Solicitação de saque enviada! (Taxa fixa: R$ ${fixedFee.toFixed(2)})`
           : `Solicitação de antecipação enviada com sucesso! (Taxa de adiantamento: ${earlyFeePercent}%)`
       );
-      queryClient.invalidateQueries({ queryKey: ["my-withdrawals"] });
-      queryClient.invalidateQueries({ queryKey: ["my-earnings"] });
-      queryClient.invalidateQueries({ queryKey: ["my-driver-profile"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["my-withdrawals"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-earnings"] }),
+        queryClient.invalidateQueries({ queryKey: ["my-driver-profile"] }),
+      ]);
     } catch (err: any) {
-      toast.error(err?.message || "Erro ao solicitar saque");
+      const msg = err?.message || "Erro ao solicitar saque";
+      setWithdrawalError(msg);
+      toast.error(msg);
     } finally {
       setWithdrawing(false);
     }
@@ -1707,6 +1752,18 @@ const DriverPanel = () => {
                       {hasPendingWithdrawal && (
                         <p className="text-xs text-amber-600 dark:text-amber-400 text-center font-medium">
                           Você já possui uma solicitação de saque pendente. Aguarde a aprovação ou recusa do administrador.
+                        </p>
+                      )}
+
+                      {!pixKey.trim() && pendingBalance > 0 && !hasPendingWithdrawal && (
+                        <p className="text-xs text-amber-600 dark:text-amber-400 text-center font-medium">
+                          Preencha sua chave PIX abaixo antes de confirmar a solicitação.
+                        </p>
+                      )}
+
+                      {withdrawalError && (
+                        <p className="text-xs text-destructive text-center font-medium bg-destructive/10 border border-destructive/30 rounded-md p-2">
+                          {withdrawalError}
                         </p>
                       )}
 
