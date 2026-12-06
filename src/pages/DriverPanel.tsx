@@ -95,6 +95,8 @@ const DriverPanel = () => {
   const [savingPix, setSavingPix] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
   const [withdrawalError, setWithdrawalError] = useState<string | null>(null);
+  const [withdrawAmountInput, setWithdrawAmountInput] = useState("");
+  const withdrawAmountDirtyRef = useRef(false);
   const [earningsFilter, setEarningsFilter] = useState<"all" | "month" | "today">("month");
   const [earningsDisplayCount, setEarningsDisplayCount] = useState(10);
   const [cancelRequestId, setCancelRequestId] = useState<string | null>(null);
@@ -973,14 +975,56 @@ const DriverPanel = () => {
 
   const requestWithdrawal = async () => {
     setWithdrawalError(null);
-    const totalPending = calculateDriverAvailableBalance(earnings, withdrawals);
+    let totalPending = calculateDriverAvailableBalance(earnings, withdrawals);
 
-    if (totalPending <= 0) {
-      const msg = "Sem saldo disponível para saque no mês atual.";
+    if (hasPendingWithdrawal) {
+      const msg = "Você já possui uma solicitação de saque pendente. Aguarde a aprovação ou recusa do administrador.";
       setWithdrawalError(msg);
       toast.error(msg);
       return;
     }
+
+    if (totalPending <= 0) {
+      // Tenta sincronizar a carteira antes de bloquear caso haja corridas entregues ainda não contabilizadas
+      try {
+        setWithdrawing(true);
+        await (supabase as any).rpc("sync_driver_wallet_integrity");
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["my-earnings"] }),
+          queryClient.invalidateQueries({ queryKey: ["my-withdrawals"] }),
+        ]);
+      } catch {
+        // Segue para validação abaixo
+      } finally {
+        setWithdrawing(false);
+      }
+
+      totalPending = calculateDriverAvailableBalance(earnings, withdrawals);
+      if (totalPending <= 0) {
+        const msg = "Sem saldo disponível para saque no mês atual.";
+        setWithdrawalError(msg);
+        toast.error(msg);
+        return;
+      }
+    }
+
+    const rawAmountStr = withdrawAmountInput.trim().replace(",", ".");
+    const requestedAmount = rawAmountStr ? Number(rawAmountStr) : totalPending;
+    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+      const msg = "Informe um valor válido maior que R$ 0,00 para o saque.";
+      setWithdrawalError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (requestedAmount > Number((totalPending + 0.01).toFixed(2))) {
+      const msg = `O valor digitado (R$ ${requestedAmount.toFixed(2)}) é maior que seu saldo disponível (R$ ${totalPending.toFixed(2)}).`;
+      setWithdrawalError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    const safeAmount = Math.min(Number(requestedAmount.toFixed(2)), totalPending);
 
     const trimmedPix = pixKey.trim();
     if (!trimmedPix) {
@@ -999,7 +1043,18 @@ const DriverPanel = () => {
         await persistPixKeyToProfile(trimmedPix, pixKeyType);
       }
 
-      let { data: rpcData, error } = await (supabase as any).rpc("request_withdrawal");
+      const isPartial = safeAmount < Number((totalPending - 0.01).toFixed(2));
+      let { data: rpcData, error } = await (supabase as any).rpc(
+        "request_withdrawal",
+        isPartial ? { p_amount: safeAmount } : undefined
+      );
+
+      // Se a assinatura com p_amount ainda não existir no banco remoto, tenta 0-arg
+      if (error && isPartial && /PGRST202|42883|does not exist|could not find the function/i.test(`${error.code || ""} ${error.message || ""}`)) {
+        const retryZeroArg = await (supabase as any).rpc("request_withdrawal");
+        rpcData = retryZeroArg.data;
+        error = retryZeroArg.error;
+      }
 
       // Se a RPC não encontrou saldo em driver_earnings, sincroniza a carteira e tenta novamente
       if (error && /sem saldo disponível/i.test(error.message || "")) {
@@ -1013,12 +1068,35 @@ const DriverPanel = () => {
         }
       }
 
+      // Fallback final via INSERT direto em withdrawal_requests se a RPC estiver ausente
+      if (error && /PGRST202|42883|does not exist|could not find the function/i.test(`${error.code || ""} ${error.message || ""}`)) {
+        const feePct = isPaymentDay ? 0 : earlyFeePercent;
+        const feeVal = isPaymentDay ? fixedFee : Number(((safeAmount * feePct) / 100).toFixed(2));
+        const netVal = Math.max(Number((safeAmount - feeVal).toFixed(2)), 0);
+        const driverIdForInsert = effectiveDriverProfile?.id || user!.id;
+
+        const { error: insertErr } = await supabase.from("withdrawal_requests").insert({
+          driver_id: driverIdForInsert,
+          driver_user_id: user!.id,
+          amount: safeAmount,
+          fee_percent: feePct,
+          fee_amount: feeVal,
+          net_amount: netVal,
+          pix_key: trimmedPix,
+          pix_key_type: pixKeyType,
+          status: "pending",
+        });
+        if (insertErr) throw insertErr;
+        error = null;
+      }
+
       if (error) throw error;
       if (rpcData && rpcData.success === false) {
         throw new Error(rpcData.message || "Erro ao solicitar saque");
       }
 
       setWithdrawalError(null);
+      withdrawAmountDirtyRef.current = false;
       toast.success(
         isPaymentDay
           ? `Solicitação de saque enviada! (Taxa fixa: R$ ${fixedFee.toFixed(2)})`
@@ -1132,7 +1210,24 @@ const DriverPanel = () => {
     ? Number((deliveryConfig as any).early_withdrawal_fee_percent)
     : 10;
   const feeAmountPreview = isPaymentDay ? fixedFee : (pendingBalance * earlyFeePercent) / 100;
-  const netPreview = Math.max(pendingBalance - feeAmountPreview, 0);
+  const parsedWithdrawAmount = Number(withdrawAmountInput.replace(",", "."));
+  const effectivePreviewAmount =
+    Number.isFinite(parsedWithdrawAmount) && parsedWithdrawAmount > 0 && parsedWithdrawAmount <= pendingBalance
+      ? parsedWithdrawAmount
+      : pendingBalance;
+  const effectiveFeePreview =
+    effectivePreviewAmount > 0
+      ? isPaymentDay
+        ? fixedFee
+        : Number(((effectivePreviewAmount * earlyFeePercent) / 100).toFixed(2))
+      : 0;
+  const netPreview = Math.max(effectivePreviewAmount - effectiveFeePreview, 0);
+
+  useEffect(() => {
+    if (!withdrawAmountDirtyRef.current) {
+      setWithdrawAmountInput(pendingBalance > 0 ? pendingBalance.toFixed(2) : "");
+    }
+  }, [pendingBalance]);
 
 
 
@@ -1726,8 +1821,44 @@ const DriverPanel = () => {
                         </div>
                       )}
 
-                      <div className="bg-background rounded-lg p-3 space-y-1 border">
-                        <div className="flex justify-between text-sm">
+                      <div className="bg-background rounded-lg p-3 space-y-2 border">
+                        <div className="space-y-1">
+                          <Label htmlFor="withdraw-amount-input" className="text-xs text-muted-foreground">
+                            Valor para saque (R$)
+                          </Label>
+                          <div className="flex items-center gap-2">
+                            <Input
+                              id="withdraw-amount-input"
+                              type="text"
+                              inputMode="decimal"
+                              value={withdrawAmountInput}
+                              onChange={(e) => {
+                                withdrawAmountDirtyRef.current = true;
+                                setWithdrawalError(null);
+                                setWithdrawAmountInput(e.target.value);
+                              }}
+                              placeholder={pendingBalance > 0 ? pendingBalance.toFixed(2) : "0.00"}
+                              className="h-9 font-mono font-bold"
+                            />
+                            {pendingBalance > 0 && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="h-9 text-xs shrink-0"
+                                onClick={() => {
+                                  withdrawAmountDirtyRef.current = false;
+                                  setWithdrawalError(null);
+                                  setWithdrawAmountInput(pendingBalance.toFixed(2));
+                                }}
+                              >
+                                Máximo
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex justify-between text-sm pt-1">
                           <span>Saldo disponível atual</span>
                           <span className="font-bold">R$ {pendingBalance.toFixed(2)}</span>
                         </div>
@@ -1738,13 +1869,13 @@ const DriverPanel = () => {
                               : `Taxa de antecipação (${earlyFeePercent}%)`}
                           </span>
                           <span className="font-mono text-destructive">
-                            - R$ {(pendingBalance > 0 ? feeAmountPreview : 0).toFixed(2)}
+                            - R$ {effectiveFeePreview.toFixed(2)}
                           </span>
                         </div>
                         <div className="flex justify-between text-sm font-bold border-t pt-1.5 mt-1">
                           <span>Valor líquido a receber</span>
                           <span className="text-primary text-lg font-mono">
-                            R$ {(pendingBalance > 0 ? netPreview : 0).toFixed(2)}
+                            R$ {netPreview.toFixed(2)}
                           </span>
                         </div>
                       </div>
@@ -1768,20 +1899,26 @@ const DriverPanel = () => {
                       )}
 
                       <Button
+                        type="button"
                         onClick={requestWithdrawal}
-                        disabled={withdrawing || hasPendingWithdrawal || pendingBalance <= 0}
+                        disabled={withdrawing}
                         className="w-full mt-1"
                         variant="default"
                       >
-                        {withdrawing
-                          ? "Processando solicitação..."
-                          : hasPendingWithdrawal
-                          ? "Solicitação Pendente no Admin"
-                          : pendingBalance <= 0
-                          ? "Sem Saldo Disponível para Saque"
-                          : isPaymentDay
-                          ? `Solicitar Saque (Receber R$ ${netPreview.toFixed(2)})`
-                          : `Solicitar Antecipação (Receber R$ ${netPreview.toFixed(2)})`}
+                        {withdrawing ? (
+                          <span className="flex items-center justify-center gap-2">
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            Processando solicitação...
+                          </span>
+                        ) : hasPendingWithdrawal ? (
+                          "Solicitação Pendente no Admin"
+                        ) : pendingBalance <= 0 ? (
+                          "Solicitar Saque (Saldo R$ 0,00)"
+                        ) : isPaymentDay ? (
+                          `Solicitar Saque (Receber R$ ${netPreview.toFixed(2)})`
+                        ) : (
+                          `Solicitar Antecipação (Receber R$ ${netPreview.toFixed(2)})`
+                        )}
                       </Button>
                     </CardContent>
                   </Card>
