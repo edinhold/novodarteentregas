@@ -13,6 +13,12 @@ import {
   MAPBOX_REQUEST_TIMEOUT_MS,
   PRIMAVERA_DO_LESTE,
 } from "@/config/mapbox";
+import {
+  GOOGLE_MAPS_API_KEY,
+  GOOGLE_MAPS_GEOCODE_URL,
+  GOOGLE_MAPS_REQUEST_TIMEOUT_MS,
+  loadGoogleMapsApi,
+} from "@/config/googleMaps";
 
 export type RouteProfile = "driving" | "cycling" | "walking";
 
@@ -857,8 +863,265 @@ async function fetchOsmComplementarySuggestions(
   return combined;
 }
 
+interface GoogleGeocodeAddressComponent {
+  long_name: string;
+  short_name: string;
+  types: string[];
+}
+
+interface GoogleGeocodeResult {
+  place_id: string;
+  formatted_address: string;
+  types?: string[];
+  address_components?: GoogleGeocodeAddressComponent[];
+  geometry?: {
+    location?: { lat: number; lng: number };
+    location_type?: string;
+  };
+}
+
+function getGoogleComponent(
+  components: GoogleGeocodeAddressComponent[] | undefined,
+  types: string[]
+): GoogleGeocodeAddressComponent | undefined {
+  if (!Array.isArray(components)) return undefined;
+  return components.find((c) => types.some((t) => c.types.includes(t)));
+}
+
+function parseGoogleGeocodeResult(
+  result: GoogleGeocodeResult,
+  userNumber?: string
+): MapboxParsedAddress | null {
+  const lat = Number(result.geometry?.location?.lat);
+  const lng = Number(result.geometry?.location?.lng);
+  if (!isValidCoordinate(lat, lng)) return null;
+
+  const components = result.address_components || [];
+  const streetComp = getGoogleComponent(components, ["route"]);
+  const numberComp = getGoogleComponent(components, ["street_number"]);
+  const neighborhoodComp = getGoogleComponent(components, [
+    "sublocality_level_1",
+    "sublocality",
+    "neighborhood",
+  ]);
+  const cityComp = getGoogleComponent(components, [
+    "administrative_area_level_2",
+    "locality",
+  ]);
+  const stateComp = getGoogleComponent(components, ["administrative_area_level_1"]);
+  const countryComp = getGoogleComponent(components, ["country"]);
+  const postalComp = getGoogleComponent(components, ["postal_code"]);
+
+  const street = streetComp?.long_name || result.formatted_address.split(",")[0]?.trim() || "";
+  const number = numberComp?.long_name || userNumber || "";
+  const neighborhood = neighborhoodComp?.long_name || "";
+  const city = cityComp?.long_name || "Primavera do Leste";
+  const stateCode = stateComp?.short_name || "MT";
+  const state = stateComp?.long_name || "Mato Grosso";
+  const country = countryComp?.long_name || "Brasil";
+  const postalCode = postalComp?.long_name || "";
+
+  const inBounds = isWithinPrimaveraBounds(lat, lng);
+  const normalizedCity = city.toLowerCase();
+  const isPrimaveraCity =
+    normalizedCity.includes("primavera do leste") ||
+    result.formatted_address.toLowerCase().includes("primavera do leste");
+  const isValidPrimavera = inBounds && (isPrimaveraCity || !cityComp);
+
+  const featureType = result.types?.includes("street_address") || result.types?.includes("premise")
+    ? "address"
+    : result.types?.includes("route")
+    ? "street"
+    : result.types?.includes("sublocality") || result.types?.includes("neighborhood")
+    ? "neighborhood"
+    : result.types?.includes("locality")
+    ? "place"
+    : "poi";
+
+  const streetWithNumber =
+    street && number && !street.includes(number) ? `${street}, ${number}` : street || number;
+  const fullParts = [
+    streetWithNumber,
+    neighborhood,
+    `${city} - ${stateCode}`,
+  ].filter(Boolean);
+  const fullAddress = fullParts.join(", ") || result.formatted_address;
+
+  const catInfo = detectLocationCategory(street, fullAddress, featureType);
+
+  return {
+    fullAddress,
+    street,
+    number,
+    neighborhood,
+    city,
+    state,
+    stateCode,
+    country,
+    postalCode,
+    coordinates: { latitude: lat, longitude: lng },
+    lngLat: [lng, lat],
+    mapboxId: result.place_id || `google-${lat}-${lng}`,
+    featureType,
+    confidence: result.geometry?.location_type || "ROOFTOP",
+    isValidPrimavera,
+    placeCategory: catInfo.type,
+    placeCategoryLabel: catInfo.badge,
+  };
+}
+
+async function fetchGoogleGeocodeForward(
+  query: string,
+  limit: number,
+  userNumber?: string,
+  signal?: AbortSignal
+): Promise<MapboxParsedAddress[]> {
+  const apiKey = GOOGLE_MAPS_API_KEY?.trim();
+  if (!apiKey) return [];
+
+  const fullQuery = buildPrimaveraQuery(query);
+  const url = new URL(GOOGLE_MAPS_GEOCODE_URL);
+  url.searchParams.set("address", fullQuery);
+  url.searchParams.set("components", "country:BR");
+  url.searchParams.set("bounds", "-15.80,-54.55|-15.35,-54.05");
+  url.searchParams.set("region", "br");
+  url.searchParams.set("language", "pt-BR");
+  url.searchParams.set("key", apiKey);
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), GOOGLE_MAPS_REQUEST_TIMEOUT_MS);
+    const activeSignal = signal || controller.signal;
+
+    const response = await fetch(url.toString(), {
+      signal: activeSignal,
+      headers: { Accept: "application/json" },
+    });
+
+    clearTimeout(timeoutId);
+    if (!response.ok) return [];
+
+    const data = await response.json();
+    if (!data || !Array.isArray(data.results) || data.results.length === 0) {
+      return [];
+    }
+
+    const parsed: MapboxParsedAddress[] = [];
+    for (const item of data.results as GoogleGeocodeResult[]) {
+      const entry = parseGoogleGeocodeResult(item, userNumber);
+      if (entry && entry.isValidPrimavera && entry.featureType !== "place") {
+        parsed.push(entry);
+      }
+    }
+    return parsed.slice(0, limit);
+  } catch (err: any) {
+    if (err?.name === "AbortError") throw err;
+    return [];
+  }
+}
+
+async function fetchGoogleReverseGeocode(
+  latitude: number,
+  longitude: number,
+  signal?: AbortSignal
+): Promise<MapboxParsedAddress | null> {
+  const apiKey = GOOGLE_MAPS_API_KEY?.trim();
+  if (!apiKey) return null;
+
+  const url = new URL(GOOGLE_MAPS_GEOCODE_URL);
+  url.searchParams.set("latlng", `${latitude},${longitude}`);
+  url.searchParams.set("language", "pt-BR");
+  url.searchParams.set("region", "br");
+  url.searchParams.set("key", apiKey);
+
+  try {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), GOOGLE_MAPS_REQUEST_TIMEOUT_MS);
+    const activeSignal = signal || controller.signal;
+
+    const response = await fetch(url.toString(), {
+      signal: activeSignal,
+      headers: { Accept: "application/json" },
+    });
+
+    clearTimeout(timeoutId);
+    if (!response.ok) return null;
+
+    const data = await response.json();
+    if (data?.status === "OK" && Array.isArray(data.results) && data.results.length > 0) {
+      return parseGoogleGeocodeResult(data.results[0] as GoogleGeocodeResult);
+    }
+    return null;
+  } catch (err: any) {
+    if (err?.name === "AbortError") throw err;
+    return null;
+  }
+}
+
+async function fetchGoogleDirectionsRoute(
+  origin: { lat: number; lng: number },
+  destination: { lat: number; lng: number },
+  profile: RouteProfile
+): Promise<MapboxRouteResult | null> {
+  if (typeof window === "undefined") return null;
+  try {
+    const maps = await loadGoogleMapsApi();
+    if (!maps?.DirectionsService) return null;
+
+    const travelMode =
+      profile === "cycling"
+        ? maps.TravelMode?.BICYCLING || "BICYCLING"
+        : profile === "walking"
+        ? maps.TravelMode?.WALKING || "WALKING"
+        : maps.TravelMode?.DRIVING || "DRIVING";
+
+    const directionsService = new maps.DirectionsService();
+    const result: any = await new Promise((resolve) => {
+      directionsService.route(
+        {
+          origin: { lat: origin.lat, lng: origin.lng },
+          destination: { lat: destination.lat, lng: destination.lng },
+          travelMode,
+        },
+        (res: any, status: string) => {
+          if (status === "OK" && res?.routes?.length > 0) {
+            resolve(res);
+          } else {
+            resolve(null);
+          }
+        }
+      );
+    });
+
+    if (!result?.routes?.[0]) return null;
+    const route = result.routes[0];
+    const leg = route.legs?.[0];
+    const distanceMeters = Number(leg?.distance?.value);
+    const durationSeconds = Number(leg?.duration?.value) || 0;
+    if (!Number.isFinite(distanceMeters) || distanceMeters < 0) return null;
+
+    const geometry: [number, number][] = Array.isArray(route.overview_path)
+      ? route.overview_path.map((pt: any) => [
+          typeof pt.lat === "function" ? pt.lat() : Number(pt.lat),
+          typeof pt.lng === "function" ? pt.lng() : Number(pt.lng),
+        ])
+      : [];
+
+    return {
+      distanceMeters,
+      distanceKm: Number((distanceMeters / 1000).toFixed(2)),
+      durationSeconds,
+      durationMin: durationSeconds / 60,
+      geometry,
+      profile,
+    };
+  } catch {
+    return null;
+  }
+}
+
 /**
- * 1. AUTOCOMPLETE & BUSCA DE SUGESTÕES (Mapbox Geocoding v6 Forward + OpenStreetMap Fallback)
+ * 1. AUTOCOMPLETE & BUSCA DE SUGESTÕES (Google Maps Geocoding API + Fallbacks)
  */
 export async function searchAddressSuggestions(
   query: string,
@@ -878,6 +1141,20 @@ export async function searchAddressSuggestions(
   const detectedNumber = options.userNumber || extractHouseNumber(trimmed);
   const fullQuery = buildPrimaveraQuery(trimmed);
   const limit = options.limit || 8;
+
+  // 1a. Google Maps Geocoding API como provedor principal
+  const googleResults = await fetchGoogleGeocodeForward(
+    trimmed,
+    limit,
+    detectedNumber,
+    options.signal
+  );
+  const relevantGoogle = googleResults.filter((item) =>
+    isRelevantAddressCandidate(item, trimmed, detectedNumber)
+  );
+  if (relevantGoogle.length > 0) {
+    return relevantGoogle.slice(0, limit);
+  }
 
   if (!token) {
     const osm = await fetchOsmComplementarySuggestions(trimmed, limit, detectedNumber, options.signal);
@@ -1106,6 +1383,12 @@ export async function reverseGeocode(
     );
   }
 
+  // 1. Google Maps Reverse Geocoding como provedor principal
+  const googleReverse = await fetchGoogleReverseGeocode(latitude, longitude, options.signal);
+  if (googleReverse) {
+    return googleReverse;
+  }
+
   const token = hasMapboxToken() ? assertMapboxToken() : "";
 
   if (token) {
@@ -1314,6 +1597,12 @@ export async function calculateRoute(
     typeof options === "object" && options?.signal
       ? options.signal
       : undefined;
+
+  // 1. Google Maps DirectionsService como provedor principal
+  const googleRoute = await fetchGoogleDirectionsRoute(origin, destination, profile);
+  if (googleRoute) {
+    return googleRoute;
+  }
 
   const token = hasMapboxToken() ? assertMapboxToken() : "";
 

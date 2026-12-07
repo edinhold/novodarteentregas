@@ -1,13 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import * as maplibregl from "maplibre-gl";
-import "maplibre-gl/dist/maplibre-gl.css";
 import { MapPin } from "lucide-react";
 import { DEFAULT_CENTER } from "@/config/maps";
-import { MAPBOX_ACCESS_TOKEN } from "@/config/mapbox";
+import { GOOGLE_MAPS_DARK_STYLES, loadGoogleMapsApi } from "@/config/googleMaps";
 import { isValidCoordinate } from "@/utils/geolocation";
 import {
   geoJsonGeometryToLatLngPath,
-  literalPathToGeoJsonCoords,
   type LatLngLiteral,
 } from "@/utils/mapCoordinates";
 
@@ -57,7 +54,7 @@ export interface MapLibreViewProps {
   extraMarkers?: MapExtraMarker[];
   /** Caminho já em { lat, lng }[] */
   routePath?: LatLngLiteral[];
-  /** Geometria GeoJSON vinda diretamente do Mapbox Directions ([lng, lat][]) */
+  /** Geometria GeoJSON ([lng, lat][]) */
   geoJsonRoute?: Array<[number, number]>;
   routeColor?: string;
   routeWeight?: number;
@@ -72,133 +69,18 @@ export interface MapLibreViewProps {
   recenterTrigger?: number;
   onMapClick?: (lat: number, lng: number) => void;
   onUserInteract?: () => void;
-  onMapReady?: (map: maplibregl.Map) => void;
+  onMapReady?: (map: any) => void;
   className?: string;
 }
 
-const ROUTE_SOURCE_ID = "duarte-route-source";
-const ROUTE_CASING_LAYER_ID = "duarte-route-casing";
-const ROUTE_LINE_LAYER_ID = "duarte-route-line";
-
-function buildRasterStyle(
-  tiles: string[],
-  attribution: string,
-  sourceId: string,
-  tileSize: number = 256
-): maplibregl.StyleSpecification {
-  return {
-    version: 8,
-    sources: {
-      [sourceId]: {
-        type: "raster",
-        tiles,
-        tileSize,
-        maxzoom: 19,
-        attribution,
-      },
-    },
-    layers: [{ id: sourceId, type: "raster", source: sourceId }],
-  };
+function buildSvgDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
 }
 
-const OSM_RASTER_FALLBACK_STYLE = buildRasterStyle(
-  ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-  "© OpenStreetMap",
-  "osm"
-);
-
-const ESRI_SATELLITE_STYLE: maplibregl.StyleSpecification = {
-  version: 8,
-  sources: {
-    esri: {
-      type: "raster",
-      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: "© Esri World Imagery",
-    },
-    "esri-streets": {
-      type: "raster",
-      tiles: ["https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}"],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: "© Esri Transportation",
-    },
-    "esri-labels": {
-      type: "raster",
-      tiles: ["https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}"],
-      tileSize: 256,
-      maxzoom: 19,
-      attribution: "© Esri Places",
-    },
-  },
-  layers: [
-    { id: "esri", type: "raster", source: "esri" },
-    { id: "esri-streets", type: "raster", source: "esri-streets" },
-    { id: "esri-labels", type: "raster", source: "esri-labels" },
-  ],
-};
-
-function getStyleForMode(mode: "dark" | "liberty" | "satellite"): maplibregl.StyleSpecification {
-  const token = MAPBOX_ACCESS_TOKEN?.trim();
-  if (!token) {
-    return mode === "satellite" ? ESRI_SATELLITE_STYLE : OSM_RASTER_FALLBACK_STYLE;
-  }
-  const styleId =
-    mode === "satellite"
-      ? "satellite-streets-v12"
-      : mode === "dark"
-      ? "navigation-night-v1"
-      : "streets-v12";
-  // Tiles 512@2x preservam alta legibilidade dos nomes de ruas, avenidas, bairros e condomínios
-  return buildRasterStyle(
-    [`https://api.mapbox.com/styles/v1/mapbox/${styleId}/tiles/512/{z}/{x}/{y}@2x?access_token=${token}`],
-    "© Mapbox © OpenStreetMap",
-    `mapbox-${mode}`,
-    512
-  );
-}
-
-function createOriginElement(): HTMLElement {
-  const el = document.createElement("div");
-  el.style.cssText =
-    "width:24px;height:24px;border-radius:9999px;background:#10B981;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;cursor:pointer;";
-  const dot = document.createElement("div");
-  dot.style.cssText = "width:7px;height:7px;border-radius:9999px;background:#FFFFFF;";
-  el.appendChild(dot);
-  return el;
-}
-
-function createStopElement(stopNumber?: number): HTMLElement {
-  const el = document.createElement("div");
-  el.style.cssText =
-    "width:28px;height:28px;border-radius:9999px;background:#2563EB;border:2.5px solid #FFFFFF;color:#FFFFFF;font-family:Arial,sans-serif;font-size:12px;font-weight:700;display:flex;align-items:center;justify-content:center;box-shadow:0 3px 8px rgba(0,0,0,0.4);cursor:pointer;";
-  el.textContent = stopNumber != null && stopNumber > 0 ? String(stopNumber) : "•";
-  return el;
-}
-
-function createDriverElement(heading?: number | null): HTMLElement {
-  const wrapper = document.createElement("div");
-  wrapper.style.cssText =
-    "position:relative;width:42px;height:42px;display:flex;align-items:center;justify-content:center;pointer-events:auto;";
-
-  const pulse = document.createElement("div");
-  pulse.style.cssText =
-    "position:absolute;inset:2px;border-radius:9999px;background:rgba(14,165,233,0.28);animation:ping 1.8s cubic-bezier(0,0,0.2,1) infinite;";
-  wrapper.appendChild(pulse);
-
-  const badge = document.createElement("div");
-  const rot = heading != null && Number.isFinite(heading) ? heading : 0;
-  badge.style.cssText = `position:relative;width:30px;height:30px;border-radius:9999px;background:#0EA5E9;border:2.5px solid #FFFFFF;box-shadow:0 2px 10px rgba(0,0,0,0.45);display:flex;align-items:center;justify-content:center;transform:rotate(${rot}deg);transition:transform 0.25s ease;`;
-  badge.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="#FFFFFF"><polygon points="12,3 20,20 12,16 4,20"/></svg>`;
-  wrapper.appendChild(badge);
-  return wrapper;
-}
-
-function createExtraElement(color = "#F59E0B"): HTMLElement {
-  const el = document.createElement("div");
-  el.style.cssText = `width:20px;height:20px;border-radius:9999px;background:${color};border:2.5px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.35);cursor:pointer;`;
-  return el;
+function getGoogleMapTypeId(maps: any, mapType: "roadmap" | "satellite" | "hybrid") {
+  if (mapType === "satellite") return maps.MapTypeId.SATELLITE;
+  if (mapType === "hybrid") return maps.MapTypeId.HYBRID;
+  return maps.MapTypeId.ROADMAP;
 }
 
 export const MapLibreView: React.FC<MapLibreViewProps> = ({
@@ -208,426 +90,429 @@ export const MapLibreView: React.FC<MapLibreViewProps> = ({
   extraMarkers = [],
   routePath,
   geoJsonRoute,
-  routeColor = "#0EA5E9",
+  routeColor = "#0ea5e9",
   routeWeight = 5,
   routeDashed = false,
-  darkMode,
+  darkMode = false,
   mapType = "roadmap",
   pitch = 0,
   center,
-  zoom = 14,
+  zoom = 14.5,
   autoFitBounds = true,
-  fitPadding = 48,
+  fitPadding = 60,
   recenterTrigger = 0,
   onMapClick,
   onUserInteract,
   onMapReady,
   className = "w-full h-full",
 }) => {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const mapRef = useRef<maplibregl.Map | null>(null);
-  const originMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const stopMarkersRef = useRef<maplibregl.Marker[]>([]);
-  const driverMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const extraMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<any>(null);
+  const mapsApiRef = useRef<any>(null);
+  const markersRef = useRef<any[]>([]);
+  const polylineRef = useRef<any>(null);
+  const infoWindowRef = useRef<any>(null);
+  const isProgrammaticMoveRef = useRef(false);
 
   const onMapClickRef = useRef(onMapClick);
-  const onUserInteractRef = useRef(onUserInteract);
   onMapClickRef.current = onMapClick;
+  const onUserInteractRef = useRef(onUserInteract);
   onUserInteractRef.current = onUserInteract;
+  const onMapReadyRef = useRef(onMapReady);
+  onMapReadyRef.current = onMapReady;
 
-  const [docDark, setDocDark] = useState<boolean>(() =>
-    typeof document !== "undefined" ? document.documentElement.classList.contains("dark") : false
-  );
   const [mapReady, setMapReady] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [mapError, setMapError] = useState<string | null>(null);
 
+  const initialCenter =
+    center && isValidCoordinate(center.lat, center.lng)
+      ? center
+      : origin && isValidCoordinate(origin.lat, origin.lng)
+      ? { lat: origin.lat, lng: origin.lng }
+      : driverPosition && isValidCoordinate(driverPosition.lat, driverPosition.lng)
+      ? { lat: driverPosition.lat, lng: driverPosition.lng }
+      : DEFAULT_CENTER;
+
+  // Inicializa instância do Google Maps
   useEffect(() => {
-    const onThemeChange = () => {
-      setDocDark(document.documentElement.classList.contains("dark"));
-    };
-    window.addEventListener("theme-change", onThemeChange);
-    return () => window.removeEventListener("theme-change", onThemeChange);
-  }, []);
+    const container = containerRef.current;
+    if (!container) return;
 
-  const isDark = darkMode !== undefined ? darkMode : docDark;
-  const isSatellite = mapType === "satellite" || mapType === "hybrid";
-  const targetStyleKey: "dark" | "liberty" | "satellite" = isSatellite
-    ? "satellite"
-    : isDark
-    ? "dark"
-    : "liberty";
-  const targetStyle = getStyleForMode(targetStyleKey);
-  const activeStyleKeyRef = useRef<string>(targetStyleKey);
-  const usingFallbackStyleRef = useRef(false);
+    let cancelled = false;
+    const listeners: any[] = [];
 
-  // Sync route GeoJSON into MapLibre Source + Layer
-  const syncRouteLayer = useRef<() => void>(() => {});
-  syncRouteLayer.current = () => {
-    const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    loadGoogleMapsApi()
+      .then((maps) => {
+        if (cancelled || !containerRef.current) return;
 
-    const convertedPath: LatLngLiteral[] =
-      routePath && routePath.length > 0
-        ? routePath
-        : geoJsonRoute && geoJsonRoute.length > 0
-        ? geoJsonGeometryToLatLngPath(geoJsonRoute)
-        : [];
-    const coords = literalPathToGeoJsonCoords(convertedPath);
+        mapsApiRef.current = maps;
+        const map = new maps.Map(containerRef.current, {
+          center: initialCenter,
+          zoom,
+          mapTypeId: getGoogleMapTypeId(maps, mapType),
+          styles: mapType === "roadmap" && darkMode ? GOOGLE_MAPS_DARK_STYLES : undefined,
+          tilt: pitch > 0 ? 45 : 0,
+          disableDefaultUI: false,
+          zoomControl: true,
+          mapTypeControl: false,
+          streetViewControl: false,
+          fullscreenControl: false,
+          gestureHandling: "greedy",
+        });
 
-    const geojson: GeoJSON.FeatureCollection = {
-      type: "FeatureCollection",
-      features:
-        coords.length >= 2
-          ? [
-              {
-                type: "Feature",
-                properties: {},
-                geometry: { type: "LineString", coordinates: coords },
-              },
-            ]
-          : [],
-    };
+        infoWindowRef.current = new maps.InfoWindow();
 
-    const existingSource = map.getSource(ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
-    if (existingSource) {
-      existingSource.setData(geojson);
-    } else {
-      map.addSource(ROUTE_SOURCE_ID, { type: "geojson", data: geojson });
-      map.addLayer({
-        id: ROUTE_CASING_LAYER_ID,
-        type: "line",
-        source: ROUTE_SOURCE_ID,
-        layout: { "line-join": "round", "line-cap": "round" },
-        paint: {
-          "line-color": isDark ? "#0f172a" : "#ffffff",
-          "line-width": routeWeight + 4,
-          "line-opacity": 0.85,
-        },
-      });
-      map.addLayer({
-        id: ROUTE_LINE_LAYER_ID,
-        type: "line",
-        source: ROUTE_SOURCE_ID,
-        layout: { "line-join": "round", "line-cap": "round" },
-        paint: {
-          "line-color": routeColor,
-          "line-width": routeWeight,
-          "line-opacity": 0.95,
-          ...(routeDashed ? { "line-dasharray": [2, 2] } : {}),
-        },
-      });
-    }
-  };
-
-  // 1. Inicialização do MapLibre GL
-  useEffect(() => {
-    const containerEl = containerRef.current;
-    if (!containerEl || mapRef.current) return;
-
-    let resizeObserver: ResizeObserver | null = null;
-
-    const activateFallbackStyle = (map: maplibregl.Map, reason: unknown) => {
-      if (usingFallbackStyleRef.current) return;
-      usingFallbackStyleRef.current = true;
-      console.warn("[MapLibreView] Ativando fallback de tiles:", reason);
-      try {
-        map.setStyle(
-          activeStyleKeyRef.current === "satellite" ? ESRI_SATELLITE_STYLE : OSM_RASTER_FALLBACK_STYLE
+        listeners.push(
+          map.addListener("click", (e: any) => {
+            if (e?.latLng) {
+              onMapClickRef.current?.(e.latLng.lat(), e.latLng.lng());
+            }
+          })
         );
-      } catch (fallbackErr) {
-        console.error("MapLibre Fallback Error:", fallbackErr);
-      }
-    };
 
-    try {
-      const initialCenter =
-        center && isValidCoordinate(center.lat, center.lng)
-          ? [center.lng, center.lat]
-          : driverPosition && isValidCoordinate(driverPosition.lat, driverPosition.lng)
-          ? [driverPosition.lng, driverPosition.lat]
-          : origin && isValidCoordinate(origin.lat, origin.lng)
-          ? [origin.lng, origin.lat]
-          : [DEFAULT_CENTER.lng, DEFAULT_CENTER.lat];
+        listeners.push(
+          map.addListener("dragstart", () => {
+            if (!isProgrammaticMoveRef.current) {
+              onUserInteractRef.current?.();
+            }
+          })
+        );
 
-      const map = new maplibregl.Map({
-        container: containerEl,
-        style: targetStyle,
-        center: initialCenter as [number, number],
-        zoom,
-        maxZoom: 20,
-        pitch,
-        attributionControl: false,
-      });
+        listeners.push(
+          map.addListener("zoom_changed", () => {
+            if (!isProgrammaticMoveRef.current) {
+              onUserInteractRef.current?.();
+            }
+          })
+        );
 
-      activeStyleKeyRef.current = targetStyleKey;
-      usingFallbackStyleRef.current = false;
-
-      map.on("load", () => {
-        map.resize();
-        requestAnimationFrame(() => map.resize());
+        mapRef.current = map;
         setMapReady(true);
-        setLoadError(null);
-        syncRouteLayer.current();
-        onMapReady?.(map);
-      });
-
-      map.on("style.load", () => {
-        map.resize();
-        syncRouteLayer.current();
-      });
-
-      map.on("click", (e) => {
-        onMapClickRef.current?.(e.lngLat.lat, e.lngLat.lng);
-      });
-
-      map.on("dragstart", () => {
-        onUserInteractRef.current?.();
-      });
-
-      map.on("error", (e) => {
-        console.error("MapLibre Error:", e);
-        if ((e as any)?.sourceId && !usingFallbackStyleRef.current) {
-          activateFallbackStyle(map, e?.error?.message || "tile_source_error");
+        setMapError(null);
+        onMapReadyRef.current?.(map);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          console.error("[GoogleMapView] Erro ao inicializar Google Maps:", err);
+          setMapError("Não foi possível carregar o Google Maps.");
         }
       });
 
-      if (typeof ResizeObserver !== "undefined") {
-        resizeObserver = new ResizeObserver(() => {
-          map.resize();
-        });
-        resizeObserver.observe(containerEl);
-      }
-
-      mapRef.current = map;
-    } catch (err: any) {
-      console.error("MapLibre Error:", err);
-      setLoadError(err?.message || "Erro ao inicializar mapa");
-    }
-
     return () => {
-      resizeObserver?.disconnect();
-      originMarkerRef.current?.remove();
-      stopMarkersRef.current.forEach((m) => m.remove());
-      driverMarkerRef.current?.remove();
-      extraMarkersRef.current.forEach((m) => m.remove());
-      originMarkerRef.current = null;
-      stopMarkersRef.current = [];
-      driverMarkerRef.current = null;
-      extraMarkersRef.current = [];
-      mapRef.current?.remove();
+      cancelled = true;
+      const maps = mapsApiRef.current;
+      if (maps?.event) {
+        listeners.forEach((l) => maps.event.removeListener(l));
+      }
+      markersRef.current.forEach((m) => m.setMap(null));
+      markersRef.current = [];
+      if (polylineRef.current) {
+        polylineRef.current.setMap(null);
+        polylineRef.current = null;
+      }
       mapRef.current = null;
       setMapReady(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 2. Alternância instantânea entre Escuro, Claro e Satélite (estilo inline sem espera de rede)
+  // Atualiza tema escuro, tipo de mapa e inclinação (tilt)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || activeStyleKeyRef.current === targetStyleKey) return;
-    activeStyleKeyRef.current = targetStyleKey;
-    usingFallbackStyleRef.current = false;
-    map.setStyle(targetStyle);
-  }, [targetStyleKey, targetStyle]);
+    const maps = mapsApiRef.current;
+    if (!map || !maps || !mapReady) return;
 
-  // 2b. Alternância suave de inclinação 3D (pitch)
+    map.setMapTypeId(getGoogleMapTypeId(maps, mapType));
+    map.setOptions({
+      styles: mapType === "roadmap" && darkMode ? GOOGLE_MAPS_DARK_STYLES : null,
+      tilt: pitch > 0 ? 45 : 0,
+    });
+  }, [darkMode, mapType, pitch, mapReady]);
+
+  // Atualiza marcadores (origem, paradas, motorista, extras)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    map.easeTo({ pitch, duration: 450 });
-  }, [pitch]);
+    const maps = mapsApiRef.current;
+    if (!map || !maps || !mapReady) return;
 
-  // 3. Atualiza marcador da Origem (Loja)
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
+    markersRef.current.forEach((m) => m.setMap(null));
+    markersRef.current = [];
 
+    const openInfo = (marker: any, html?: string) => {
+      if (!html || !infoWindowRef.current) return;
+      infoWindowRef.current.setContent(html);
+      infoWindowRef.current.open({ anchor: marker, map });
+    };
+
+    // 1. Origem (Coleta / Loja)
     if (origin && isValidCoordinate(origin.lat, origin.lng)) {
-      if (!originMarkerRef.current) {
-        const marker = new maplibregl.Marker({
-          element: createOriginElement(),
-          draggable: !!origin.draggable,
-        })
-          .setLngLat([origin.lng, origin.lat])
-          .addTo(map);
-        if (origin.infoHtml) {
-          marker.setPopup(new maplibregl.Popup({ offset: 18 }).setHTML(origin.infoHtml));
-        }
-        if (origin.onDragEnd) {
-          marker.on("dragend", () => {
-            const p = marker.getLngLat();
-            origin.onDragEnd?.(p.lat, p.lng);
-          });
-        }
-        originMarkerRef.current = marker;
-      } else {
-        originMarkerRef.current.setLngLat([origin.lng, origin.lat]);
-        originMarkerRef.current.setDraggable(!!origin.draggable);
+      const originSvg = buildSvgDataUrl(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+          <circle cx="18" cy="18" r="14" fill="#10b981" stroke="#ffffff" stroke-width="3"/>
+          <circle cx="18" cy="18" r="5" fill="#ffffff"/>
+        </svg>`
+      );
+
+      const marker = new maps.Marker({
+        map,
+        position: { lat: origin.lat, lng: origin.lng },
+        title: origin.name || "Origem",
+        draggable: Boolean(origin.draggable),
+        icon: {
+          url: originSvg,
+          scaledSize: new maps.Size(34, 34),
+          anchor: new maps.Point(17, 17),
+        },
+        zIndex: 20,
+      });
+
+      const infoContent =
+        origin.infoHtml ||
+        (origin.name ? `<div style="font-size:12px;font-weight:600;color:#111">${origin.name}</div>` : "");
+      if (infoContent) {
+        marker.addListener("click", () => openInfo(marker, infoContent));
       }
-    } else if (originMarkerRef.current) {
-      originMarkerRef.current.remove();
-      originMarkerRef.current = null;
+      if (origin.draggable && origin.onDragEnd) {
+        marker.addListener("dragend", (e: any) => {
+          if (e?.latLng) origin.onDragEnd?.(e.latLng.lat(), e.latLng.lng());
+        });
+      }
+      markersRef.current.push(marker);
     }
-  }, [origin, mapReady]);
 
-  // 4. Atualiza marcadores das Paradas / Destinos
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    stopMarkersRef.current.forEach((m) => m.remove());
-    stopMarkersRef.current = [];
-
+    // 2. Paradas / Entregas
     stops.forEach((stop, idx) => {
       if (!isValidCoordinate(stop.lat, stop.lng)) return;
-      const num = stop.number ?? idx + 1;
-      const marker = new maplibregl.Marker({
-        element: createStopElement(num),
-        draggable: !!stop.draggable,
-      })
-        .setLngLat([stop.lng, stop.lat])
-        .addTo(map);
-      if (stop.infoHtml) {
-        marker.setPopup(new maplibregl.Popup({ offset: 18 }).setHTML(stop.infoHtml));
-      }
-      if (stop.onDragEnd) {
-        marker.on("dragend", () => {
-          const p = marker.getLngLat();
-          stop.onDragEnd?.(p.lat, p.lng);
-        });
-      }
-      stopMarkersRef.current.push(marker);
-    });
-  }, [stops, mapReady]);
+      const numLabel = stop.number ?? idx + 1;
+      const stopSvg = buildSvgDataUrl(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+          <circle cx="18" cy="18" r="14" fill="#ef4444" stroke="#ffffff" stroke-width="3"/>
+          <text x="18" y="22" text-anchor="middle" font-family="Arial,sans-serif" font-size="13" font-weight="bold" fill="#ffffff">${numLabel}</text>
+        </svg>`
+      );
 
-  // 5. Atualiza marcador do Motorista em tempo real
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    if (driverPosition && isValidCoordinate(driverPosition.lat, driverPosition.lng)) {
-      if (!driverMarkerRef.current) {
-        const marker = new maplibregl.Marker({
-          element: createDriverElement(driverPosition.heading),
-        })
-          .setLngLat([driverPosition.lng, driverPosition.lat])
-          .addTo(map);
-        if (driverPosition.infoHtml) {
-          marker.setPopup(new maplibregl.Popup({ offset: 20 }).setHTML(driverPosition.infoHtml));
-        }
-        driverMarkerRef.current = marker;
-      } else {
-        driverMarkerRef.current.setLngLat([driverPosition.lng, driverPosition.lat]);
-        const el = driverMarkerRef.current.getElement();
-        const arrow = el.children[1] as HTMLElement | undefined;
-        if (arrow && driverPosition.heading != null && Number.isFinite(driverPosition.heading)) {
-          arrow.style.transform = `rotate(${driverPosition.heading}deg)`;
-        }
-      }
-    } else if (driverMarkerRef.current) {
-      driverMarkerRef.current.remove();
-      driverMarkerRef.current = null;
-    }
-  }, [driverPosition, mapReady]);
-
-  // 6. Atualiza marcadores extras
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    extraMarkersRef.current.forEach((m) => m.remove());
-    extraMarkersRef.current = [];
-
-    extraMarkers.forEach((em) => {
-      if (!isValidCoordinate(em.lat, em.lng)) return;
-      const el = createExtraElement(em.color);
-      if (em.title) el.title = em.title;
-      if (em.onClick) {
-        el.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          em.onClick?.();
-        });
-      }
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([em.lng, em.lat])
-        .addTo(map);
-      if (em.infoHtml) {
-        marker.setPopup(new maplibregl.Popup({ offset: 16 }).setHTML(em.infoHtml));
-      }
-      extraMarkersRef.current.push(marker);
-    });
-  }, [extraMarkers, mapReady]);
-
-  // 7. Atualiza camada GeoJSON da rota (Mapbox Directions -> MapLibre Line Layer)
-  useEffect(() => {
-    syncRouteLayer.current();
-  }, [routePath, geoJsonRoute, routeColor, routeWeight, routeDashed, isDark, mapReady]);
-
-  // 8. Enquadramento automático (fitBounds) ou centralização
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    if (autoFitBounds) {
-      const bounds = new maplibregl.LngLatBounds();
-      let pointsCount = 0;
-
-      if (origin && isValidCoordinate(origin.lat, origin.lng)) {
-        bounds.extend([origin.lng, origin.lat]);
-        pointsCount++;
-      }
-      stops.forEach((s) => {
-        if (isValidCoordinate(s.lat, s.lng)) {
-          bounds.extend([s.lng, s.lat]);
-          pointsCount++;
-        }
+      const marker = new maps.Marker({
+        map,
+        position: { lat: stop.lat, lng: stop.lng },
+        title: stop.label || `Parada ${numLabel}`,
+        draggable: Boolean(stop.draggable),
+        icon: {
+          url: stopSvg,
+          scaledSize: new maps.Size(34, 34),
+          anchor: new maps.Point(17, 17),
+        },
+        zIndex: 25,
       });
-      if (driverPosition && isValidCoordinate(driverPosition.lat, driverPosition.lng)) {
-        bounds.extend([driverPosition.lng, driverPosition.lat]);
-        pointsCount++;
-      }
 
-      if (pointsCount >= 2) {
-        map.fitBounds(bounds, { padding: fitPadding, maxZoom: 16.5, duration: 500 });
-        return;
+      const infoContent =
+        stop.infoHtml ||
+        (stop.label ? `<div style="font-size:12px;font-weight:600;color:#111">${stop.label}</div>` : "");
+      if (infoContent) {
+        marker.addListener("click", () => openInfo(marker, infoContent));
       }
-      if (pointsCount === 1) {
-        const single: [number, number] =
-          driverPosition && isValidCoordinate(driverPosition.lat, driverPosition.lng)
-            ? [driverPosition.lng, driverPosition.lat]
-            : stops[0] && isValidCoordinate(stops[0].lat, stops[0].lng)
-            ? [stops[0].lng, stops[0].lat]
-            : origin && isValidCoordinate(origin.lat, origin.lng)
-            ? [origin.lng, origin.lat]
-            : [DEFAULT_CENTER.lng, DEFAULT_CENTER.lat];
-        map.easeTo({ center: single, duration: 400 });
-        return;
+      if (stop.draggable && stop.onDragEnd) {
+        marker.addListener("dragend", (e: any) => {
+          if (e?.latLng) stop.onDragEnd?.(e.latLng.lat(), e.latLng.lng());
+        });
       }
+      markersRef.current.push(marker);
+    });
+
+    // 3. Posição do Entregador
+    if (driverPosition && isValidCoordinate(driverPosition.lat, driverPosition.lng)) {
+      const rotation = typeof driverPosition.heading === "number" ? driverPosition.heading : 0;
+      const driverSvg = buildSvgDataUrl(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+          <circle cx="20" cy="20" r="16" fill="#0ea5e9" fill-opacity="0.22"/>
+          <g transform="rotate(${rotation} 20 20)">
+            <polygon points="20,6 30,30 20,25 10,30" fill="#0284c7" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+          </g>
+        </svg>`
+      );
+
+      const marker = new maps.Marker({
+        map,
+        position: { lat: driverPosition.lat, lng: driverPosition.lng },
+        title: driverPosition.label || "Entregador",
+        icon: {
+          url: driverSvg,
+          scaledSize: new maps.Size(40, 40),
+          anchor: new maps.Point(20, 20),
+        },
+        zIndex: 40,
+      });
+
+      const infoContent =
+        driverPosition.infoHtml ||
+        (driverPosition.label
+          ? `<div style="font-size:12px;font-weight:600;color:#111">${driverPosition.label}</div>`
+          : "");
+      if (infoContent) {
+        marker.addListener("click", () => openInfo(marker, infoContent));
+      }
+      markersRef.current.push(marker);
     }
 
-    if (center && isValidCoordinate(center.lat, center.lng)) {
-      map.easeTo({ center: [center.lng, center.lat], duration: 400 });
-    }
-  }, [origin, stops, driverPosition, autoFitBounds, fitPadding, center, recenterTrigger, mapReady]);
+    // 4. Marcadores Extras
+    extraMarkers.forEach((extra) => {
+      if (!isValidCoordinate(extra.lat, extra.lng)) return;
+      const color = extra.color || "#f97316";
+      const labelText = extra.label ? extra.label.slice(0, 2).toUpperCase() : "";
+      const extraSvg = buildSvgDataUrl(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="34" height="34" viewBox="0 0 34 34">
+          <circle cx="17" cy="17" r="13" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>
+          ${
+            labelText
+              ? `<text x="17" y="21" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="bold" fill="#ffffff">${labelText}</text>`
+              : `<circle cx="17" cy="17" r="4.5" fill="#ffffff"/>`
+          }
+        </svg>`
+      );
 
-  if (loadError) {
+      const marker = new maps.Marker({
+        map,
+        position: { lat: extra.lat, lng: extra.lng },
+        title: extra.title || extra.label || "",
+        icon: {
+          url: extraSvg,
+          scaledSize: new maps.Size(32, 32),
+          anchor: new maps.Point(16, 16),
+        },
+        zIndex: 15,
+      });
+
+      marker.addListener("click", () => {
+        extra.onClick?.();
+        const infoContent =
+          extra.infoHtml ||
+          (extra.title ? `<div style="font-size:12px;font-weight:600;color:#111">${extra.title}</div>` : "");
+        if (infoContent) openInfo(marker, infoContent);
+      });
+      markersRef.current.push(marker);
+    });
+  }, [origin, stops, driverPosition, extraMarkers, mapReady]);
+
+  // Atualiza polilinha da rota
+  useEffect(() => {
+    const map = mapRef.current;
+    const maps = mapsApiRef.current;
+    if (!map || !maps || !mapReady) return;
+
+    if (polylineRef.current) {
+      polylineRef.current.setMap(null);
+      polylineRef.current = null;
+    }
+
+    const literalPoints: LatLngLiteral[] =
+      routePath && routePath.length >= 2
+        ? routePath
+        : geoJsonRoute && geoJsonRoute.length >= 2
+        ? geoJsonGeometryToLatLngPath(geoJsonRoute)
+        : [];
+
+    if (literalPoints.length < 2) return;
+
+    const lineSymbol = {
+      path: "M 0,-1 0,1",
+      strokeOpacity: 1,
+      scale: Math.max(2, routeWeight / 2),
+    };
+
+    polylineRef.current = new maps.Polyline({
+      map,
+      path: literalPoints,
+      geodesic: true,
+      strokeColor: routeColor,
+      strokeOpacity: routeDashed ? 0 : 0.9,
+      strokeWeight: routeWeight,
+      icons: routeDashed
+        ? [
+            {
+              icon: lineSymbol,
+              offset: "0",
+              repeat: "14px",
+            },
+          ]
+        : undefined,
+      zIndex: 10,
+    });
+  }, [routePath, geoJsonRoute, routeColor, routeWeight, routeDashed, mapReady]);
+
+  // Ajusta câmera / bounds
+  useEffect(() => {
+    const map = mapRef.current;
+    const maps = mapsApiRef.current;
+    if (!map || !maps || !mapReady) return;
+
+    isProgrammaticMoveRef.current = true;
+
+    const points: LatLngLiteral[] = [];
+    if (origin && isValidCoordinate(origin.lat, origin.lng)) {
+      points.push({ lat: origin.lat, lng: origin.lng });
+    }
+    stops.forEach((s) => {
+      if (isValidCoordinate(s.lat, s.lng)) points.push({ lat: s.lat, lng: s.lng });
+    });
+    if (driverPosition && isValidCoordinate(driverPosition.lat, driverPosition.lng)) {
+      points.push({ lat: driverPosition.lat, lng: driverPosition.lng });
+    }
+    extraMarkers.forEach((m) => {
+      if (isValidCoordinate(m.lat, m.lng)) points.push({ lat: m.lat, lng: m.lng });
+    });
+    if (routePath && routePath.length >= 2) {
+      points.push(...routePath);
+    }
+
+    if (autoFitBounds && points.length >= 2) {
+      const bounds = new maps.LatLngBounds();
+      points.forEach((pt) => bounds.extend(pt));
+      map.fitBounds(bounds, fitPadding);
+    } else if (center && isValidCoordinate(center.lat, center.lng)) {
+      map.panTo({ lat: center.lat, lng: center.lng });
+      if (typeof zoom === "number") map.setZoom(zoom);
+    } else if (points.length === 1) {
+      map.panTo(points[0]);
+      if (typeof zoom === "number") map.setZoom(zoom);
+    }
+
+    const timer = window.setTimeout(() => {
+      isProgrammaticMoveRef.current = false;
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [
+    origin,
+    stops,
+    driverPosition,
+    extraMarkers,
+    routePath,
+    center,
+    zoom,
+    autoFitBounds,
+    fitPadding,
+    recenterTrigger,
+    mapReady,
+  ]);
+
+  if (mapError) {
     return (
-      <div
-        className={`${className} flex flex-col items-center justify-center bg-slate-900/90 text-slate-300 p-4 text-center gap-2`}
-      >
-        <MapPin className="w-6 h-6 text-sky-400" />
-        <p className="text-xs font-medium">Mapa indisponível no momento</p>
+      <div className={`${className} flex flex-col items-center justify-center bg-muted/40 text-muted-foreground p-4 text-center rounded-xl`}>
+        <MapPin className="w-8 h-8 mb-2 opacity-60" />
+        <p className="text-xs font-medium">{mapError}</p>
       </div>
     );
   }
 
   return (
-    <div
-      ref={containerRef}
-      className={`relative ${className}`}
-      style={{ width: "100%", height: "100%" }}
-    />
+    <div className={`relative ${className}`}>
+      <div ref={containerRef} className="w-full h-full" />
+      {!mapReady && (
+        <div className="absolute inset-0 flex items-center justify-center bg-background/60 backdrop-blur-xs pointer-events-none">
+          <div className="text-xs text-muted-foreground font-medium animate-pulse">
+            Carregando Google Maps...
+          </div>
+        </div>
+      )}
+    </div>
   );
 };
 
