@@ -334,7 +334,7 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
 
   return (
     <div
-      className={`relative w-full h-full min-h-[100dvh] overflow-hidden flex flex-col select-none transition-colors duration-300 ${isDark ? "bg-[#121214]" : "bg-slate-100"
+      className={`relative w-full h-dvh overflow-hidden flex flex-col select-none transition-colors duration-300 ${isDark ? "bg-[#121214]" : "bg-slate-100"
         }`}
     >
       {/* 1. Header Superior Dark / Claro */}
@@ -346,9 +346,11 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
         onTestSound={onTestSound}
       />
 
-      {/* Banner Superior de Rota Ativa com Atalho para Google Maps / Waze */}
-      {activeRequest && (
-        <div className="absolute top-[68px] inset-x-0 z-20 px-4 pointer-events-none">
+      {/* 2. Área do Mapa Central (ocupa apenas o espaço restante sem empurrar o card inferior) */}
+      <div className="flex-1 min-h-0 relative w-full overflow-hidden">
+        {/* Banner Superior de Rota Ativa com Atalho para Google Maps / Waze */}
+        {activeRequest && (
+          <div className="absolute top-3 inset-x-0 z-20 px-4 pointer-events-none">
           <div
             className={`max-w-md mx-auto rounded-2xl p-2.5 shadow-xl backdrop-blur-md flex items-center justify-between gap-3 pointer-events-auto border transition-colors ${isDark
               ? "bg-[#18181b]/95 border-zinc-700/80 text-white"
@@ -402,26 +404,26 @@ export const DriverMainDarkView: React.FC<DriverMainDarkViewProps> = ({
             </div>
           </div>
         </div>
-      )}
+        )}
 
-      {/* 2. Área do Mapa Central em Fullscreen (OpenStreetMap como padrão com geocodificação Mapbox) */}
-      <DriverDarkMap
-        driverPosition={driverPosition}
-        heading={heading}
-        pickupLocation={pickupLocation}
-        deliveryLocation={deliveryLocation}
-        pendingLocations={pendingLocations}
-        hasActiveDelivery={hasActiveDelivery}
-        activeStatus={activeRequest?.status || null}
-        onSelectPending={(id) => {
-          const idx = pendingRequests.findIndex((r) => r.id === id);
-          if (idx !== -1) setSelectedPendingIndex(idx);
-        }}
-        isBottomCardCollapsed={!currentDelivery && isStandbyCollapsed}
-      />
+        <DriverDarkMap
+          driverPosition={driverPosition}
+          heading={heading}
+          pickupLocation={pickupLocation}
+          deliveryLocation={deliveryLocation}
+          pendingLocations={pendingLocations}
+          hasActiveDelivery={hasActiveDelivery}
+          activeStatus={activeRequest?.status || null}
+          onSelectPending={(id) => {
+            const idx = pendingRequests.findIndex((r) => r.id === id);
+            if (idx !== -1) setSelectedPendingIndex(idx);
+          }}
+          isBottomCardCollapsed={!currentDelivery && isStandbyCollapsed}
+        />
+      </div>
 
       {/* 3. Bottom Sheet / Card Inferior de Ação */}
-      <div className="absolute bottom-0 inset-x-0 z-20 pointer-events-none">
+      <div className="relative shrink-0 z-30 w-full pointer-events-auto">
         <DriverDarkActionCard
           request={currentDelivery}
           totalPending={pendingRequests.length}

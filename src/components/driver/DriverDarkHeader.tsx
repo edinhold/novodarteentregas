@@ -62,14 +62,13 @@ export const DriverDarkHeader: React.FC<DriverDarkHeaderProps> = ({
   const isAvailable = isOnline && (!statusText || statusText.toLowerCase().includes("dispon"));
 
   return (
-    <header className="absolute top-0 inset-x-0 z-20 pointer-events-none">
-      {/* Degradê superior adaptativo para contraste sobre o mapa */}
+    <header className="relative shrink-0 z-30 w-full">
+      {/* Degradê superior adaptativo para contraste com área segura do sistema */}
       <div
-        className={`w-full pt-4 pb-8 px-4 transition-colors duration-300 ${
-          isDark
-            ? "bg-gradient-to-b from-[#0a0a0c]/95 via-[#0a0a0c]/70 to-transparent"
-            : "bg-gradient-to-b from-white/95 via-white/80 to-transparent"
-        }`}
+        className={`w-full pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 px-4 transition-colors duration-300 ${isDark
+            ? "bg-[#0a0a0c] border-b border-white/5"
+            : "bg-white border-b border-zinc-200/80"
+          }`}
       >
         <div className="relative flex items-center justify-between max-w-lg mx-auto pointer-events-auto">
           {/* Menu / Gaveta Lateral */}
@@ -79,11 +78,10 @@ export const DriverDarkHeader: React.FC<DriverDarkHeaderProps> = ({
                 type="button"
                 onClick={onOpenMenu}
                 aria-label="Menu principal"
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-95 shadow-lg backdrop-blur-md border ${
-                  isDark
+                className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-95 shadow-lg backdrop-blur-md border ${isDark
                     ? "bg-zinc-900/80 hover:bg-zinc-800 text-zinc-300 hover:text-white border-white/10"
                     : "bg-white/90 hover:bg-white text-zinc-700 hover:text-black border-zinc-200"
-                }`}
+                  }`}
               >
                 <Menu className="w-5 h-5" />
               </button>
@@ -93,9 +91,8 @@ export const DriverDarkHeader: React.FC<DriverDarkHeaderProps> = ({
           {/* Título Centralizado & Tag de Status */}
           <div className="flex-1 flex flex-col items-center justify-center text-center px-2">
             <h1
-              className={`font-semibold text-base sm:text-lg tracking-tight select-none transition-colors ${
-                isDark ? "text-white drop-shadow-md" : "text-zinc-900 drop-shadow-sm font-bold"
-              }`}
+              className={`font-semibold text-base sm:text-lg tracking-tight select-none transition-colors ${isDark ? "text-white drop-shadow-md" : "text-zinc-900 drop-shadow-sm font-bold"
+                }`}
             >
               {companyName} - Motorista
             </h1>
@@ -104,17 +101,16 @@ export const DriverDarkHeader: React.FC<DriverDarkHeaderProps> = ({
             <div className="mt-1 flex items-center justify-center">
               {isAvailable ? (
                 <div
-                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-medium select-none shadow-sm backdrop-blur-md transition-all ${
-                    isDark
+                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-medium select-none shadow-sm backdrop-blur-md transition-all ${isDark
                       ? "text-[#22C55E]"
                       : "text-emerald-700 bg-emerald-50 border border-emerald-500/40 font-semibold"
-                  }`}
+                    }`}
                   style={
                     isDark
                       ? {
-                          backgroundColor: "rgba(34, 197, 94, 0.15)",
-                          border: "1px solid rgba(34, 197, 94, 0.35)",
-                        }
+                        backgroundColor: "rgba(34, 197, 94, 0.15)",
+                        border: "1px solid rgba(34, 197, 94, 0.35)",
+                      }
                       : undefined
                   }
                 >
@@ -126,17 +122,16 @@ export const DriverDarkHeader: React.FC<DriverDarkHeaderProps> = ({
                 </div>
               ) : (
                 <div
-                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-medium select-none shadow-sm backdrop-blur-md transition-all ${
-                    isDark
+                  className={`inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full text-xs font-medium select-none shadow-sm backdrop-blur-md transition-all ${isDark
                       ? "text-amber-400"
                       : "text-amber-800 bg-amber-50 border border-amber-500/40 font-semibold"
-                  }`}
+                    }`}
                   style={
                     isDark
                       ? {
-                          backgroundColor: "rgba(245, 158, 11, 0.15)",
-                          border: "1px solid rgba(245, 158, 11, 0.35)",
-                        }
+                        backgroundColor: "rgba(245, 158, 11, 0.15)",
+                        border: "1px solid rgba(245, 158, 11, 0.35)",
+                      }
                       : undefined
                   }
                 >
@@ -155,11 +150,10 @@ export const DriverDarkHeader: React.FC<DriverDarkHeaderProps> = ({
               onClick={toggleTheme}
               aria-label={isDark ? "Mudar para modo claro" : "Mudar para modo escuro"}
               title={isDark ? "Mudar para modo claro" : "Mudar para modo escuro"}
-              className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-95 shadow-lg backdrop-blur-md border ${
-                isDark
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-95 shadow-lg backdrop-blur-md border ${isDark
                   ? "bg-zinc-900/80 hover:bg-zinc-800 text-amber-300 border-white/10"
                   : "bg-white/90 hover:bg-white text-zinc-700 hover:text-black border-zinc-200"
-              }`}
+                }`}
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -171,11 +165,10 @@ export const DriverDarkHeader: React.FC<DriverDarkHeaderProps> = ({
                 onClick={onTestSound}
                 aria-label="Testar sirene / som de alerta"
                 title="Sirene de chamada"
-                className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-95 shadow-lg backdrop-blur-md border ${
-                  isDark
+                className={`w-9 h-9 rounded-full flex items-center justify-center transition active:scale-95 shadow-lg backdrop-blur-md border ${isDark
                     ? "bg-zinc-900/80 hover:bg-zinc-800 text-emerald-400 border-white/10"
                     : "bg-white/90 hover:bg-white text-emerald-600 border-zinc-200"
-                }`}
+                  }`}
               >
                 <Signal className="w-4 h-4" />
               </button>

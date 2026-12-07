@@ -119,7 +119,7 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.key === " ") toggleCollapse(false);
           }}
-          className={`w-full cursor-pointer select-none px-4 py-3 sm:py-3.5 flex items-center justify-between gap-3 shadow-2xl transition-all duration-300 active:scale-[0.99] border-t ${
+          className={`w-full cursor-pointer select-none px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:py-3.5 flex items-center justify-between gap-3 shadow-2xl transition-all duration-300 active:scale-[0.99] border-t ${
             isDark
               ? "bg-[#121214] hover:bg-[#18181c] text-white border-white/10 shadow-[0_-10px_35px_rgba(0,0,0,0.85)]"
               : "bg-white hover:bg-slate-50 text-zinc-900 border-zinc-200 shadow-[0_-8px_25px_rgba(0,0,0,0.12)]"
@@ -176,7 +176,7 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
   return (
     <div className="w-full max-w-lg mx-auto pointer-events-auto">
       <div
-        className="w-full shadow-2xl transition-all duration-300"
+        className="w-full max-h-[52dvh] flex flex-col overflow-hidden shadow-2xl transition-all duration-300"
         style={{
           backgroundColor: isDark ? "#121214" : "#FFFFFF",
           color: isDark ? "#FFFFFF" : "#18181B",
@@ -190,7 +190,7 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
         }}
       >
         {/* Handle superior de arraste */}
-        <div className="pt-3 pb-1 flex justify-center">
+        <div className="shrink-0 pt-3 pb-1 flex justify-center">
           <div
             className={`w-12 h-1 rounded-full ${
               isDark ? "bg-zinc-600/80" : "bg-zinc-300"
@@ -198,9 +198,9 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
           />
         </div>
 
-        <div className="px-5 pb-6 pt-2 space-y-4">
-          {request ? (
-            <>
+        {request ? (
+          <>
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 pt-2 pb-3 space-y-4">
               {/* Badge discreto quando houver mais de uma corrida pendente */}
               {totalPending > 1 && (
                 <div
@@ -346,8 +346,13 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
                 </div>
               )}
 
-              {/* Botões de Ação */}
-              <div className="space-y-2.5 pt-1">
+              {/* Botões de Ação (sempre visíveis e dentro da safe-area inferior) */}
+            </div>
+            <div
+              className={`shrink-0 px-5 pt-2.5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-2.5 border-t ${
+                isDark ? "border-white/5 bg-[#121214]" : "border-zinc-200/70 bg-white"
+              }`}
+            >
                 {/* Botão Primário: Em modo escuro: branco sólido com texto preto; em modo claro: preto sólido com texto branco */}
                 <button
                   type="button"
@@ -398,10 +403,11 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
                     </button>
                   </div>
                 )}
-              </div>
-            </>
-          ) : (
-            /* Standby / Sem corridas no momento - Organizado com botão de recolher */
+            </div>
+          </>
+        ) : (
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 pt-2 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-4">
+            {/* Standby / Sem corridas no momento - Organizado com botão de recolher */}
             <div className="space-y-3.5 pt-0.5">
               {/* Barra de Topo do Standby: Status e Botão de Recolher */}
               <div className="flex items-center justify-between pb-1 border-b border-white/5">
@@ -527,8 +533,8 @@ export const DriverDarkActionCard: React.FC<DriverDarkActionCardProps> = ({
                 <span>Recolher painel para ver mapa completo</span>
               </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

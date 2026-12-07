@@ -199,7 +199,7 @@ export const DriverDarkMap: React.FC<DriverDarkMapProps> = ({
   };
 
   return (
-    <div className="absolute inset-0 w-full h-full z-0 overflow-hidden bg-background">
+    <div className="relative w-full h-full z-0 overflow-hidden bg-background">
       <MapLibreView
         origin={
           pickupLocation
@@ -238,11 +238,7 @@ export const DriverDarkMap: React.FC<DriverDarkMapProps> = ({
       />
 
       {/* Botões Flutuantes: Alternar Camadas e Recentralizar Mira */}
-      <div
-        className={`absolute right-4 z-20 flex flex-col gap-2.5 pointer-events-auto transition-all duration-300 ease-in-out ${
-          isBottomCardCollapsed ? "bottom-[75px]" : "bottom-[235px] sm:bottom-[245px]"
-        }`}
-      >
+      <div className="absolute right-4 bottom-4 z-20 flex flex-col gap-2.5 pointer-events-auto transition-all duration-300 ease-in-out">
         <button
           type="button"
           onClick={() => {

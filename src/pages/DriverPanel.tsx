@@ -1421,7 +1421,7 @@ const DriverPanel = () => {
 
       {/* Visualização Mobile Fullscreen no Tema Dark Exato da Referência */}
       {isMobile && activeTab === "home" && (
-        <div className="fixed inset-0 z-40 w-full h-[100dvh] overflow-hidden bg-[#121214]">
+        <div className="fixed inset-0 z-40 w-full h-dvh flex flex-col overflow-hidden bg-[#121214]">
           <DriverMainDarkView
             companyName="Duarte Entregas"
             isOnline={isOnline}
@@ -1443,11 +1443,11 @@ const DriverPanel = () => {
         </div>
       )}
 
-      <div className="flex min-h-screen w-full bg-background overflow-hidden">
+      <div className="flex h-dvh w-full bg-background overflow-hidden pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
         <AppSidebar role="driver" currentTab={activeTab} onTabChange={setActiveTab} />
 
 
-        <SidebarInset className="flex-1 overflow-y-auto">
+        <SidebarInset className="flex-1 flex flex-col min-h-0 overflow-y-auto">
           <header className="bg-card border-b px-4 py-3 flex items-center gap-3 sticky top-0 z-30">
             <SidebarTrigger />
             <button onClick={() => navigate("/")} className="hover:bg-muted p-1 rounded-full transition-colors ml-1">
@@ -1591,7 +1591,7 @@ const DriverPanel = () => {
               >
                 <TabsContent value="home" className="space-y-4 outline-none m-0">
                   {/* Visualização Cockpit Dark Mode Oficial */}
-                  <div className="h-[calc(100vh-220px)] min-h-[580px] w-full rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl relative">
+                  <div className="h-[calc(100dvh-220px)] min-h-[420px] sm:min-h-[580px] flex flex-col w-full rounded-2xl overflow-hidden border border-zinc-800 shadow-2xl relative">
                     <DriverMainDarkView
                       companyName="Duarte Entregas"
                       isOnline={isOnline}
@@ -1752,7 +1752,7 @@ const DriverPanel = () => {
                 </TabsContent>
 
                 <TabsContent value="map" className="space-y-4 outline-none m-0 -mx-4">
-                  <div className="h-[calc(100vh-160px)] w-full">
+                  <div className="h-[calc(100dvh-160px)] min-h-0 w-full relative">
                     <DriverGPS
                       activeRequest={activeRequest}
                       pendingRequests={pendingRequests}
