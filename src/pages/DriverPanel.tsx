@@ -1314,7 +1314,18 @@ const DriverPanel = () => {
             <Badge variant={rejected ? "destructive" : "secondary"} className="text-sm">
               Status: {rejected ? "Rejeitado" : "Pendente"}
             </Badge>
-            <div className="pt-2">
+            <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+              <Button
+                variant="default"
+                onClick={() => {
+                  sessionStorage.setItem("allowHomeStay", "1");
+                  localStorage.setItem("lastRoute", "/");
+                  navigate("/");
+                }}
+                className="gap-2"
+              >
+                <Home className="w-4 h-4" /> Página Inicial
+              </Button>
               <Button variant="outline" onClick={handleLogout} className="gap-2">
                 <LogOut className="w-4 h-4" /> Sair
               </Button>

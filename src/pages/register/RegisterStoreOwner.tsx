@@ -63,12 +63,15 @@ const RegisterStoreOwner = () => {
     setLoading(true);
 
     try {
+      const cleanEmail = form.email.trim().toLowerCase();
+      const cleanPhone = form.phone.trim();
+
       const doSignUp = async () => {
         const res = await supabase.auth.signUp({
-          email: form.email,
+          email: cleanEmail,
           password: form.password,
           options: {
-            data: { full_name: form.fullName },
+            data: { full_name: form.fullName.trim() },
             emailRedirectTo: window.location.origin,
           },
         });
@@ -82,7 +85,7 @@ const RegisterStoreOwner = () => {
       } catch (signUpErr: any) {
         if (/already registered|user_already_exists|já cadastrado/i.test(signUpErr?.message || "")) {
           const { data: cleanRes } = await supabase.functions.invoke("clean-orphan-signup", {
-            body: { email: form.email, phone: form.phone },
+            body: { email: cleanEmail, phone: cleanPhone },
           });
           if (cleanRes?.active) {
             throw new Error("Este e-mail ou telefone já possui uma conta ativa no sistema.");
@@ -92,14 +95,14 @@ const RegisterStoreOwner = () => {
           } else {
             // Se já existe, tentar login imediato com a senha digitada
             let signInRes = await supabase.auth.signInWithPassword({
-              email: form.email.trim(),
+              email: cleanEmail,
               password: form.password,
             });
             if (signInRes.error && /email not confirmed/i.test(signInRes.error.message || "")) {
               try {
-                await (supabase as any).rpc("confirm_user_email", { p_email: form.email.trim() });
+                await (supabase as any).rpc("confirm_user_email", { p_email: cleanEmail });
                 signInRes = await supabase.auth.signInWithPassword({
-                  email: form.email.trim(),
+                  email: cleanEmail,
                   password: form.password,
                 });
               } catch {}
@@ -124,17 +127,34 @@ const RegisterStoreOwner = () => {
           }
         } else {
           try {
-            const loginRes = await supabase.auth.signInWithPassword({
-              email: form.email.trim(),
+            let loginRes = await supabase.auth.signInWithPassword({
+              email: cleanEmail,
               password: form.password,
             });
+            if (loginRes.error && /email not confirmed/i.test(loginRes.error.message || "")) {
+              await (supabase as any).rpc("confirm_user_email", { p_email: cleanEmail });
+              loginRes = await supabase.auth.signInWithPassword({
+                email: cleanEmail,
+                password: form.password,
+              });
+            }
             if (loginRes.data?.session) {
               await supabase.auth.setSession(loginRes.data.session);
             }
-          } catch {}
+          } catch (loginErr) {
+            console.warn("[RegisterStoreOwner] auto-login fallback warning:", loginErr);
+          }
         }
 
-        await supabase.from("profiles").update({ phone: form.phone }).eq("user_id", data.user.id);
+        await supabase.from("profiles").upsert(
+          {
+            user_id: data.user.id,
+            full_name: form.fullName.trim(),
+            phone: cleanPhone,
+            role: "store_owner",
+          },
+          { onConflict: "user_id" }
+        );
 
         // Upload images
         let logoUrl: string | null = null;
@@ -164,10 +184,10 @@ const RegisterStoreOwner = () => {
           }
         }
 
-        // Create restaurant
-        const { error: restError } = await supabase.from("restaurants").insert({
-          name: form.restaurantName,
-          address: form.restaurantAddress,
+        // Create or update restaurant
+        const restaurantPayload = {
+          name: form.restaurantName.trim(),
+          address: form.restaurantAddress.trim(),
           category_name: "Geral",
           delivery_time: form.deliveryTime,
           delivery_fee: parseFloat(form.deliveryFee) || 0,
@@ -177,12 +197,28 @@ const RegisterStoreOwner = () => {
           image: imageUrl,
           latitude: restLat,
           longitude: restLng,
-        });
+        };
+
+        const { data: existingRest } = await supabase
+          .from("restaurants")
+          .select("id")
+          .eq("owner_id", data.user.id)
+          .maybeSingle();
+
+        const { error: restError } = existingRest
+          ? await supabase.from("restaurants").update(restaurantPayload).eq("id", existingRest.id)
+          : await supabase.from("restaurants").insert(restaurantPayload);
         if (restError) throw restError;
 
         // Assign store_owner role
-        const { error: roleError } = await supabase.from("user_roles").insert({ user_id: data.user.id, role: "store_owner" as any });
+        const { error: roleError } = await supabase
+          .from("user_roles")
+          .upsert({ user_id: data.user.id, role: "store_owner" as any }, { onConflict: "user_id,role" });
         if (roleError) throw roleError;
+
+        localStorage.setItem("cached_user_role", "store_owner");
+        localStorage.setItem("lastRoute", "/lojas");
+        sessionStorage.setItem("authRedirectDone", data.user.id);
       }
 
       toast.success("Cadastro de loja realizado com sucesso!");

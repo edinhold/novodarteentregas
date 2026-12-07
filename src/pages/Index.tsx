@@ -42,7 +42,8 @@ const Index = () => {
       (window.navigator as unknown as { standalone?: boolean }).standalone === true
     );
 
-    const alreadyRedirected = !isStandalone && sessionStorage.getItem("authRedirectDone") === user.id;
+    const allowHomeStay = sessionStorage.getItem("allowHomeStay") === "1";
+    const alreadyRedirected = allowHomeStay || (!isStandalone && sessionStorage.getItem("authRedirectDone") === user.id);
     const target = ROLE_HOME[currentRole];
     if (!target || alreadyRedirected) return;
 

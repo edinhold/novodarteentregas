@@ -54,7 +54,7 @@ const RegisterDriver = () => {
     }
     setLoading(true);
 
-    const cleanEmail = form.email.trim();
+    const cleanEmail = form.email.trim().toLowerCase();
     const cleanPhone = form.phone.trim();
     const cleanCpf = form.cpf.trim();
 
@@ -140,14 +140,23 @@ const RegisterDriver = () => {
           }
         } else {
           try {
-            const loginRes = await supabase.auth.signInWithPassword({
+            let loginRes = await supabase.auth.signInWithPassword({
               email: cleanEmail,
               password: form.password,
             });
+            if (loginRes.error && /email not confirmed/i.test(loginRes.error.message || "")) {
+              await (supabase as any).rpc("confirm_user_email", { p_email: cleanEmail });
+              loginRes = await supabase.auth.signInWithPassword({
+                email: cleanEmail,
+                password: form.password,
+              });
+            }
             if (loginRes.data?.session) {
               await supabase.auth.setSession(loginRes.data.session);
             }
-          } catch {}
+          } catch (loginErr) {
+            console.warn("[RegisterDriver] auto-login fallback warning:", loginErr);
+          }
         }
 
         let photoUrl: string | null = null;
@@ -181,8 +190,8 @@ const RegisterDriver = () => {
         );
         if (profileErr) console.warn("[RegisterDriver] Profile upsert warning:", profileErr.message);
 
-        // Insert driver profile
-        const { error: driverErr } = await supabase.from("drivers").insert({
+        // Insert or update driver profile
+        const driverPayload = {
           user_id: data.user.id,
           full_name: form.fullName.trim(),
           phone: cleanPhone,
@@ -192,17 +201,33 @@ const RegisterDriver = () => {
           pix_key: form.pixKey ? form.pixKey.trim() : null,
           pix_key_type: form.pixKeyType || null,
           photo_url: photoUrl,
-        } as any);
+        };
+
+        const { data: existingDriverRow } = await supabase
+          .from("drivers")
+          .select("id")
+          .eq("user_id", data.user.id)
+          .maybeSingle();
+
+        const { error: driverErr } = existingDriverRow
+          ? await supabase.from("drivers").update(driverPayload as any).eq("user_id", data.user.id)
+          : await supabase.from("drivers").insert(driverPayload as any);
 
         if (driverErr) {
           throw new Error(`Erro ao salvar dados do motorista: ${driverErr.message}`);
         }
 
         // Assign user role (trigger fallback)
-        await supabase
+        const { error: roleErr } = await supabase
           .from("user_roles")
-          .upsert({ user_id: data.user.id, role: "driver" as any }, { onConflict: "user_id,role" })
-          .then(() => {}, () => {});
+          .upsert({ user_id: data.user.id, role: "driver" as any }, { onConflict: "user_id,role" });
+        if (roleErr) {
+          console.warn("[RegisterDriver] user_roles upsert warning:", roleErr);
+        }
+
+        localStorage.setItem("cached_user_role", "driver");
+        localStorage.setItem("lastRoute", "/entregador");
+        sessionStorage.setItem("authRedirectDone", data.user.id);
       }
 
       toast.success("Cadastro de entregador realizado com sucesso!");

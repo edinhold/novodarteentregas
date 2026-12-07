@@ -359,7 +359,11 @@ const StoreOwnerPanel = () => {
           storeName={restaurant?.name || "Loja"}
           isCollapsed={isSidebarCollapsed}
           onToggleCollapse={toggleSidebarCollapse}
-          onGoBackHome={() => navigate("/")}
+          onGoBackHome={() => {
+            sessionStorage.setItem("allowHomeStay", "1");
+            localStorage.setItem("lastRoute", "/");
+            navigate("/");
+          }}
           onSignOut={handleLogout}
         />
 
@@ -377,7 +381,11 @@ const StoreOwnerPanel = () => {
               isDark={isDark}
               isSidebarCollapsed={isSidebarCollapsed}
               onToggleSidebar={toggleSidebarCollapse}
-              onGoBackHome={() => navigate("/")}
+              onGoBackHome={() => {
+            sessionStorage.setItem("allowHomeStay", "1");
+            localStorage.setItem("lastRoute", "/");
+            navigate("/");
+          }}
               onSignOut={handleLogout}
             />
           ) : (
@@ -423,7 +431,11 @@ const StoreOwnerPanel = () => {
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => navigate("/")}
+                    onClick={() => {
+                      sessionStorage.setItem("allowHomeStay", "1");
+                      localStorage.setItem("lastRoute", "/");
+                      navigate("/");
+                    }}
                     className="gap-1 text-xs text-muted-foreground hover:text-foreground hidden sm:flex"
                     title="Ver página inicial de clientes"
                   >
