@@ -26,7 +26,7 @@ import { cancelDeliveryNotification } from "@/lib/push";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { showSafeNotification } from "@/lib/safeNotification";
 import { safeFormatTime, safeFormatDateTime, isFutureDate } from "@/lib/utils";
-import { calculateDriverAvailableBalance } from "@/utils/driverWalletBalance";
+import { calculateDriverAvailableBalance, parseWithdrawalAmount } from "@/utils/driverWalletBalance";
 
 import ChatWidget from "@/components/ChatWidget";
 import AdminSupportPanel from "@/components/AdminSupportPanel";
@@ -975,7 +975,6 @@ const DriverPanel = () => {
 
   const requestWithdrawal = async () => {
     setWithdrawalError(null);
-    let totalPending = calculateDriverAvailableBalance(earnings, withdrawals);
 
     if (hasPendingWithdrawal) {
       const msg = "Você já possui uma solicitação de saque pendente. Aguarde a aprovação ou recusa do administrador.";
@@ -984,58 +983,75 @@ const DriverPanel = () => {
       return;
     }
 
-    if (totalPending <= 0) {
-      // Tenta sincronizar a carteira antes de bloquear caso haja corridas entregues ainda não contabilizadas
-      try {
-        setWithdrawing(true);
-        await (supabase as any).rpc("sync_driver_wallet_integrity");
+    setWithdrawing(true);
+    try {
+      let totalPending = calculateDriverAvailableBalance(earnings, withdrawals);
+
+      if (totalPending <= 0) {
+        // Sincroniza a carteira e consulta o saldo atualizado diretamente do banco antes de validar
+        const { error: syncErr } = await (supabase as any).rpc("sync_driver_wallet_integrity");
+
+        const [freshEarningsRes, freshWithdrawalsRes] = await Promise.all([
+          supabase
+            .from("driver_earnings")
+            .select("*")
+            .eq("driver_user_id", user!.id)
+            .order("created_at", { ascending: false }),
+          supabase
+            .from("withdrawal_requests")
+            .select("*")
+            .eq("driver_user_id", user!.id)
+            .order("created_at", { ascending: false }),
+        ]);
+
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["my-earnings"] }),
           queryClient.invalidateQueries({ queryKey: ["my-withdrawals"] }),
         ]);
-      } catch {
-        // Segue para validação abaixo
-      } finally {
-        setWithdrawing(false);
+
+        const latestEarnings = freshEarningsRes.data ?? earnings;
+        const latestWithdrawals = freshWithdrawalsRes.data ?? withdrawals;
+        totalPending = calculateDriverAvailableBalance(latestEarnings, latestWithdrawals);
+
+        if (totalPending <= 0) {
+          const msg = syncErr?.message
+            ? `Erro ao sincronizar saldo: ${syncErr.message}`
+            : "Sem saldo disponível para saque no mês atual.";
+          setWithdrawalError(msg);
+          toast.error(msg);
+          return;
+        }
       }
 
-      totalPending = calculateDriverAvailableBalance(earnings, withdrawals);
-      if (totalPending <= 0) {
-        const msg = "Sem saldo disponível para saque no mês atual.";
+      const trimmedInput = withdrawAmountInput.trim();
+      const requestedAmount = trimmedInput ? parseWithdrawalAmount(trimmedInput) : totalPending;
+      if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
+        const msg = "Informe um valor válido maior que R$ 0,00 para o saque.";
         setWithdrawalError(msg);
         toast.error(msg);
         return;
       }
-    }
 
-    const rawAmountStr = withdrawAmountInput.trim().replace(",", ".");
-    const requestedAmount = rawAmountStr ? Number(rawAmountStr) : totalPending;
-    if (!Number.isFinite(requestedAmount) || requestedAmount <= 0) {
-      const msg = "Informe um valor válido maior que R$ 0,00 para o saque.";
-      setWithdrawalError(msg);
-      toast.error(msg);
-      return;
-    }
+      const requestedCents = Math.round(requestedAmount * 100);
+      const availableCents = Math.round(totalPending * 100);
 
-    if (requestedAmount > Number((totalPending + 0.01).toFixed(2))) {
-      const msg = `O valor digitado (R$ ${requestedAmount.toFixed(2)}) é maior que seu saldo disponível (R$ ${totalPending.toFixed(2)}).`;
-      setWithdrawalError(msg);
-      toast.error(msg);
-      return;
-    }
+      if (requestedCents > availableCents) {
+        const msg = `O valor digitado (R$ ${(requestedCents / 100).toFixed(2)}) é maior que seu saldo disponível (R$ ${(availableCents / 100).toFixed(2)}).`;
+        setWithdrawalError(msg);
+        toast.error(msg);
+        return;
+      }
 
-    const safeAmount = Math.min(Number(requestedAmount.toFixed(2)), totalPending);
+      const safeAmount = Math.min(requestedCents, availableCents) / 100;
 
-    const trimmedPix = pixKey.trim();
-    if (!trimmedPix) {
-      const msg = "Informe e salve sua chave PIX antes de solicitar o saque.";
-      setWithdrawalError(msg);
-      toast.error(msg);
-      return;
-    }
+      const trimmedPix = pixKey.trim();
+      if (!trimmedPix) {
+        const msg = "Informe e salve sua chave PIX antes de solicitar o saque.";
+        setWithdrawalError(msg);
+        toast.error(msg);
+        return;
+      }
 
-    setWithdrawing(true);
-    try {
       // Garante que a chave PIX digitada esteja salva na tabela drivers antes da RPC validar v_pix_key
       const savedPix = ((effectiveDriverProfile as any)?.pix_key || "").trim();
       const savedPixType = (effectiveDriverProfile as any)?.pix_key_type || "cpf";
@@ -1043,7 +1059,7 @@ const DriverPanel = () => {
         await persistPixKeyToProfile(trimmedPix, pixKeyType);
       }
 
-      const isPartial = safeAmount < Number((totalPending - 0.01).toFixed(2));
+      const isPartial = requestedCents < availableCents;
       let { data: rpcData, error } = await (supabase as any).rpc(
         "request_withdrawal",
         isPartial ? { p_amount: safeAmount } : undefined
@@ -1058,14 +1074,16 @@ const DriverPanel = () => {
 
       // Se a RPC não encontrou saldo em driver_earnings, sincroniza a carteira e tenta novamente
       if (error && /sem saldo disponível/i.test(error.message || "")) {
-        try {
-          await (supabase as any).rpc("sync_driver_wallet_integrity");
-          const retry = await (supabase as any).rpc("request_withdrawal");
-          rpcData = retry.data;
-          error = retry.error;
-        } catch {
-          // Mantém erro original se sync falhar
+        const { error: syncRetryErr } = await (supabase as any).rpc("sync_driver_wallet_integrity");
+        if (syncRetryErr) {
+          throw new Error(syncRetryErr.message || error.message || "Erro ao sincronizar saldo");
         }
+        const retry = await (supabase as any).rpc(
+          "request_withdrawal",
+          isPartial ? { p_amount: safeAmount } : undefined
+        );
+        rpcData = retry.data;
+        error = retry.error;
       }
 
       // Fallback final via INSERT direto em withdrawal_requests se a RPC estiver ausente
@@ -1210,9 +1228,11 @@ const DriverPanel = () => {
     ? Number((deliveryConfig as any).early_withdrawal_fee_percent)
     : 10;
   const feeAmountPreview = isPaymentDay ? fixedFee : (pendingBalance * earlyFeePercent) / 100;
-  const parsedWithdrawAmount = Number(withdrawAmountInput.replace(",", "."));
+  const parsedWithdrawAmount = parseWithdrawalAmount(withdrawAmountInput);
   const effectivePreviewAmount =
-    Number.isFinite(parsedWithdrawAmount) && parsedWithdrawAmount > 0 && parsedWithdrawAmount <= pendingBalance
+    Number.isFinite(parsedWithdrawAmount) &&
+    parsedWithdrawAmount > 0 &&
+    Math.round(parsedWithdrawAmount * 100) <= Math.round(pendingBalance * 100)
       ? parsedWithdrawAmount
       : pendingBalance;
   const effectiveFeePreview =

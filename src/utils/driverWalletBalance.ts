@@ -51,3 +51,39 @@ export function calculateDriverAvailableBalance(
 
   return Number(Math.max(0, Math.min(strictlyPending, ledgerRemaining)).toFixed(2));
 }
+
+/**
+ * Converte strings monetárias em Real brasileiro (ex: "50,00", "R$ 50,00", "1.250,50")
+ * ou padrão decimal ("50.00") para número arredondado em 2 casas decimais.
+ */
+export function parseWithdrawalAmount(raw: string): number {
+  const cleaned = String(raw || "")
+    .replace(/R\$/gi, "")
+    .replace(/\s+/g, "")
+    .replace(/[^\d.,-]/g, "");
+
+  if (!cleaned) return NaN;
+
+  let normalized = cleaned;
+  const hasComma = cleaned.includes(",");
+  const hasDot = cleaned.includes(".");
+
+  if (hasComma && hasDot) {
+    if (cleaned.lastIndexOf(",") > cleaned.lastIndexOf(".")) {
+      normalized = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (hasComma) {
+    normalized = cleaned.replace(",", ".");
+  } else if (hasDot) {
+    const parts = cleaned.split(".");
+    if (parts.length > 2 || (parts.length === 2 && parts[1].length === 3 && parts[0].length >= 1)) {
+      normalized = cleaned.replace(/\./g, "");
+    }
+  }
+
+  const parsed = Number(normalized);
+  if (!Number.isFinite(parsed)) return NaN;
+  return Math.round(parsed * 100) / 100;
+}
