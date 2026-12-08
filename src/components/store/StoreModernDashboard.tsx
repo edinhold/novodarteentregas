@@ -230,6 +230,16 @@ interface StoreModernDashboardProps {
   onSignOut?: () => void;
 }
 
+const MAX_ROUTE_STOPS = 5;
+
+interface RouteExtraStop {
+  id: string;
+  recipientName: string;
+  address: string;
+  streetNumber: string;
+  coordinates: { lat: number; lng: number } | null;
+}
+
 export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
   user,
   restaurant,
@@ -266,7 +276,9 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
   const [manualDistanceKm, setManualDistanceKm] = useState("");
   const [loadingRoute, setLoadingRoute] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [extraStops, setExtraStops] = useState<RouteExtraStop[]>([]);
   const suggestionsRef = useRef<HTMLDivElement>(null);
+  const skipNextAutocompleteRef = useRef(false);
 
   // Categoria de local identificada com precisão (Condomínio, Supermercado/Comércio, Avenida, Rua, etc.)
   const detectedCategory = useMemo(() => {
@@ -395,6 +407,11 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
 
   // Busca sugestões de ruas e endereços enquanto o lojista digita (com debounce)
   useEffect(() => {
+    if (skipNextAutocompleteRef.current) {
+      skipNextAutocompleteRef.current = false;
+      return;
+    }
+
     const query = addressInput.trim();
     if (!query || query.length < 3) {
       setAddressSuggestions([]);
@@ -538,9 +555,23 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     };
   }, [restaurant, queryClient]);
 
-  // Recalcula rota viária real e distância quando as coordenadas mudam
+  // Recalcula rota viária real e distância total acumulada de todas as paradas da rota
+  const extraStopCoordsKey = extraStops
+    .map((s) => (s.coordinates ? `${s.coordinates.lat},${s.coordinates.lng}` : ""))
+    .join("|");
+
   useEffect(() => {
-    if (!deliveryCoordinates || !storeCoords) {
+    const validExtraCoords = extraStops
+      .map((s) => s.coordinates)
+      .filter((c): c is { lat: number; lng: number } => Boolean(c && isValidCoordinate(c.lat, c.lng)));
+
+    const waypoints: Array<{ lat: number; lng: number }> = [];
+    if (deliveryCoordinates && isValidCoordinate(deliveryCoordinates.lat, deliveryCoordinates.lng)) {
+      waypoints.push(deliveryCoordinates);
+    }
+    waypoints.push(...validExtraCoords);
+
+    if (waypoints.length === 0 || !storeCoords) {
       setEstimatedDistanceKm(0);
       setLoadingRoute(false);
       return;
@@ -549,52 +580,63 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     let isCancelled = false;
     setLoadingRoute(true);
 
-    const calc = async () => {
-      try {
-        const routeData = await calculateRoute(
-          storeCoords,
-          deliveryCoordinates,
-          { profile: "driving" }
-        );
-        if (!isCancelled && routeData) {
-          const rawDist = routeData.distanceKm > 0
-            ? routeData.distanceKm
-            : (routeData.distanceMeters / 1000);
-          const distKm = Number(rawDist.toFixed(1));
-          setEstimatedDistanceKm(distKm > 0 ? distKm : 1.0);
-          setLoadingRoute(false);
-          return;
-        }
-      } catch (err) {
-        console.warn("[StoreModernDashboard] calculateRoute falhou, usando cálculo viário aproximado:", err);
-      }
-
-      // Fallback viário geodésico aproximado
+    const calcSegmentFallbackKm = (a: { lat: number; lng: number }, b: { lat: number; lng: number }) => {
       const R = 6371;
-      const dLat = ((deliveryCoordinates.lat - storeCoords.lat) * Math.PI) / 180;
-      const dLon = ((deliveryCoordinates.lng - storeCoords.lng) * Math.PI) / 180;
-      const a =
+      const dLat = ((b.lat - a.lat) * Math.PI) / 180;
+      const dLon = ((b.lng - a.lng) * Math.PI) / 180;
+      const h =
         Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-        Math.cos((storeCoords.lat * Math.PI) / 180) *
-          Math.cos((deliveryCoordinates.lat * Math.PI) / 180) *
+        Math.cos((a.lat * Math.PI) / 180) *
+          Math.cos((b.lat * Math.PI) / 180) *
           Math.sin(dLon / 2) *
           Math.sin(dLon / 2);
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      const c = 2 * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+      return Number((R * c * 1.30).toFixed(1)) || 1.0;
+    };
+
+    const calc = async () => {
+      let totalKm = 0;
+      let prevPoint = storeCoords;
+
+      for (const nextPoint of waypoints) {
+        if (isCancelled) return;
+        let segKm = 0;
+        try {
+          const routeData = await calculateRoute(prevPoint, nextPoint, { profile: "driving" });
+          if (routeData) {
+            const rawDist =
+              routeData.distanceKm > 0
+                ? routeData.distanceKm
+                : routeData.distanceMeters / 1000;
+            segKm = Number(rawDist.toFixed(1));
+          }
+        } catch (err) {
+          console.warn("[StoreModernDashboard] calculateRoute falhou, usando cálculo viário aproximado:", err);
+        }
+
+        if (segKm <= 0) {
+          segKm = calcSegmentFallbackKm(prevPoint, nextPoint);
+        }
+        totalKm += segKm;
+        prevPoint = nextPoint;
+      }
+
       if (!isCancelled) {
-        const estRoadKm = Number((R * c * 1.30).toFixed(1));
-        setEstimatedDistanceKm(estRoadKm > 0 ? estRoadKm : 2.5);
+        const finalTotal = Number(totalKm.toFixed(1));
+        setEstimatedDistanceKm(finalTotal > 0 ? finalTotal : 1.0);
+        setLoadingRoute(false);
       }
     };
 
     calc().finally(() => {
-      setLoadingRoute(false);
+      if (!isCancelled) setLoadingRoute(false);
     });
 
     return () => {
       isCancelled = true;
       setLoadingRoute(false);
     };
-  }, [deliveryCoordinates, storeCoords]);
+  }, [deliveryCoordinates, storeCoords, extraStopCoordsKey]);
 
   // Cálculo exato do valor total da corrida conforme configurado no painel admin
   // Aplica taxa base, taxa por km (ou tarifa dinâmica), km mínimo/máximo e arredondamento
@@ -661,10 +703,11 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     }
   };
 
-  // Seleciona um endereço da lista de sugestões de ruas
+  // Seleciona um endereço da lista de sugestões mantendo exatamente o texto escolhido
   const handleSelectSuggestion = (sug: AddressSuggestionItem) => {
-    setAddressInput(sug.street || sug.title);
-    if (sug.number) {
+    skipNextAutocompleteRef.current = true;
+    setAddressInput(sug.title || sug.street);
+    if (!streetNumber.trim() && sug.number) {
       setStreetNumber(sug.number);
     }
     setDeliveryCoordinates({ lat: sug.lat, lng: sug.lng });
@@ -774,11 +817,61 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       prefixTag = "[Comércio/Supermercado] ";
     }
 
-    const fullAddress = `${prefixTag}${
+    const resolvedExtraAddresses: string[] = [];
+    const resolvedExtraCoords: Array<{ lat: number; lng: number }> = [];
+    for (let idx = 0; idx < extraStops.length; idx++) {
+      const stop = extraStops[idx];
+      if (!stop.address.trim()) continue;
+      let stopCoords = stop.coordinates;
+      if (!stopCoords) {
+        try {
+          const stopTarget = `${stop.address.trim()}${stop.streetNumber.trim() ? `, ${stop.streetNumber.trim()}` : ""}, Primavera do Leste`;
+          const stopGeo = await geocodeAddress(stopTarget, { houseNumber: stop.streetNumber.trim() || undefined }).catch(() => null);
+          if (stopGeo?.coordinates) {
+            stopCoords = { lat: stopGeo.coordinates.latitude, lng: stopGeo.coordinates.longitude };
+          }
+        } catch {
+          // Segue sem coordenadas da parada se falhar
+        }
+      }
+      if (stopCoords) resolvedExtraCoords.push(stopCoords);
+      const formattedStop = `${stop.address.trim()}${stop.streetNumber.trim() && !stop.address.includes(stop.streetNumber.trim()) ? `, ${stop.streetNumber.trim()}` : ""}${stop.recipientName.trim() ? ` (${stop.recipientName.trim()})` : ""}`;
+      resolvedExtraAddresses.push(`Parada ${idx + 2}: ${formattedStop}`);
+    }
+
+    // Se houver paradas adicionais com coordenadas recém-resolvidas, garante soma da distância total da rota
+    if (resolvedExtraCoords.length > 0 && storeCoords && manualKmVal == null) {
+      const allWaypoints = [
+        ...(finalCoordinates ? [finalCoordinates] : []),
+        ...resolvedExtraCoords,
+      ];
+      let sumKm = 0;
+      let prevPt = storeCoords;
+      for (const wp of allWaypoints) {
+        try {
+          const seg = await calculateRoute(prevPt, wp, { profile: "driving" });
+          if (seg?.distanceKm && seg.distanceKm > 0) {
+            sumKm += Number(seg.distanceKm.toFixed(1));
+          }
+        } catch {
+          // Mantém soma parcial
+        }
+        prevPt = wp;
+      }
+      if (sumKm > 0) {
+        finalDistance = Number(sumKm.toFixed(1));
+        setEstimatedDistanceKm(finalDistance);
+      }
+    }
+
+    const baseFullAddress = `${prefixTag}${
       streetNumber.trim() && !cleanAddress.includes(streetNumber.trim())
         ? `${cleanAddress}, ${streetNumber.trim()} - Primavera do Leste`
         : `${cleanAddress} - Primavera do Leste`
     }`;
+    const fullAddress = resolvedExtraAddresses.length > 0
+      ? `${baseFullAddress} | ${resolvedExtraAddresses.join(" | ")}`
+      : baseFullAddress;
 
     // Compila observações completas
     const notesParts: string[] = [];
@@ -786,6 +879,9 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     if (destinationType) notesParts.push(`Tipo: ${destinationType}`);
     if (detectedCategory?.badge && !destinationType.toLowerCase().includes(detectedCategory.badge.toLowerCase())) {
       notesParts.push(`Local: ${detectedCategory.label}`);
+    }
+    if (resolvedExtraAddresses.length > 0) {
+      notesParts.push(`Rota com ${resolvedExtraAddresses.length + 1} entregas`);
     }
     if (observation.trim()) notesParts.push(`Obs: ${observation.trim()}`);
     if (additionalNotes.trim()) notesParts.push(`Obs adicional: ${additionalNotes.trim()}`);
@@ -845,6 +941,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       setRecipientName("");
       setAddressInput("");
       setStreetNumber("");
+      setExtraStops([]);
       setObservation("");
       setAdditionalNotes("");
       setDeliveryCoordinates(null);
@@ -863,13 +960,54 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     }
   };
 
-  // Rola até o formulário de envio ao clicar em "Solicitar Nova Entrega"
-  const handleScrollToForm = () => {
+  const hasActiveOrBuildingRoute = Boolean(
+    addressInput.trim().length >= 3 || extraStops.length > 0 || activeRequest
+  );
+
+  // Adiciona uma nova parada na rota atual respeitando o limite configurado ou rola até o formulário
+  const handleAddExtraStopOrScroll = () => {
+    if (hasActiveOrBuildingRoute && addressInput.trim().length >= 3) {
+      if (extraStops.length + 1 >= MAX_ROUTE_STOPS) {
+        toast.info(`Limite máximo de ${MAX_ROUTE_STOPS} entregas por rota atingido.`);
+      } else {
+        setExtraStops((prev) => [
+          ...prev,
+          {
+            id: `stop-${Date.now()}-${prev.length + 2}`,
+            recipientName: "",
+            address: "",
+            streetNumber: "",
+            coordinates: null,
+          },
+        ]);
+        toast.success(`Parada ${extraStops.length + 2} adicionada à rota!`);
+      }
+    }
+
     if (formCardRef.current) {
       formCardRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
       setTimeout(() => {
-        recipientInputRef.current?.focus();
+        if (!addressInput.trim()) recipientInputRef.current?.focus();
       }, 400);
+    }
+  };
+
+  const handleExtraStopAddressBlur = async (stopId: string, addr: string, num: string) => {
+    if (addr.trim().length < 3) return;
+    try {
+      const searchAddr = `${addr.trim()}${num.trim() ? `, ${num.trim()}` : ""}, Primavera do Leste`;
+      const geo = await geocodeAddress(searchAddr, { houseNumber: num.trim() || undefined }).catch(() => null);
+      if (geo?.coordinates) {
+        setExtraStops((prev) =>
+          prev.map((s) =>
+            s.id === stopId
+              ? { ...s, coordinates: { lat: geo.coordinates.latitude, lng: geo.coordinates.longitude } }
+              : s
+          )
+        );
+      }
+    } catch {
+      // Fallback silencioso
     }
   };
 
@@ -1097,11 +1235,15 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
 
           <button
             type="button"
-            onClick={handleScrollToForm}
+            onClick={handleAddExtraStopOrScroll}
             className="bg-[#EA580C] hover:bg-[#C2410C] text-white font-bold text-xs sm:text-sm px-4 sm:px-5 py-2.5 rounded-xl shadow-md shadow-orange-500/25 flex items-center gap-2 transition-all active:scale-95 select-none"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
-            <span>Solicitar Nova Entrega</span>
+            <span>
+              {hasActiveOrBuildingRoute
+                ? "Adicionar mais uma entrega na rota"
+                : "Solicitar Nova Entrega"}
+            </span>
           </button>
         </div>
       </header>
@@ -1356,6 +1498,102 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
                   />
                 </div>
               </div>
+
+              {/* Paradas adicionais na mesma rota */}
+              {extraStops.length > 0 && (
+                <div className="space-y-2.5 pt-1">
+                  {extraStops.map((stop, idx) => (
+                    <div
+                      key={stop.id}
+                      className={`p-3 rounded-xl border space-y-2 ${
+                        isDark ? "bg-zinc-900/60 border-zinc-800" : "bg-slate-50 border-zinc-200"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#EA580C]">
+                          Parada {idx + 2} da rota
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setExtraStops((prev) => prev.filter((s) => s.id !== stop.id))}
+                          className="text-[11px] text-red-500 hover:text-red-600 font-semibold cursor-pointer"
+                        >
+                          Remover
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={stop.recipientName}
+                        onChange={(e) =>
+                          setExtraStops((prev) =>
+                            prev.map((s) => (s.id === stop.id ? { ...s, recipientName: e.target.value } : s))
+                          )
+                        }
+                        placeholder="Nome do destinatário (opcional)"
+                        className={`w-full px-3 py-2 rounded-lg border text-xs outline-none ${
+                          isDark
+                            ? "bg-[#121214] border-zinc-700 text-white placeholder-zinc-500 focus:border-[#EA580C]"
+                            : "bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400 focus:border-[#EA580C]"
+                        }`}
+                      />
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          value={stop.address}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setExtraStops((prev) =>
+                              prev.map((s) =>
+                                s.id === stop.id
+                                  ? { ...s, address: val, coordinates: val.trim() ? s.coordinates : null }
+                                  : s
+                              )
+                            );
+                          }}
+                          onBlur={() => handleExtraStopAddressBlur(stop.id, stop.address, stop.streetNumber)}
+                          placeholder="Endereço da parada..."
+                          className={`col-span-2 px-3 py-2 rounded-lg border text-xs outline-none ${
+                            isDark
+                              ? "bg-[#121214] border-zinc-700 text-white placeholder-zinc-500 focus:border-[#EA580C]"
+                              : "bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400 focus:border-[#EA580C]"
+                          }`}
+                        />
+                        <input
+                          type="text"
+                          value={stop.streetNumber}
+                          onChange={(e) =>
+                            setExtraStops((prev) =>
+                              prev.map((s) => (s.id === stop.id ? { ...s, streetNumber: e.target.value } : s))
+                            )
+                          }
+                          onBlur={() => handleExtraStopAddressBlur(stop.id, stop.address, stop.streetNumber)}
+                          placeholder="Nº"
+                          className={`px-3 py-2 rounded-lg border text-xs outline-none ${
+                            isDark
+                              ? "bg-[#121214] border-zinc-700 text-white placeholder-zinc-500 focus:border-[#EA580C]"
+                              : "bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400 focus:border-[#EA580C]"
+                          }`}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {addressInput.trim().length >= 3 && extraStops.length + 1 < MAX_ROUTE_STOPS && (
+                <button
+                  type="button"
+                  onClick={handleAddExtraStopOrScroll}
+                  className={`w-full py-2 px-3 rounded-xl border border-dashed text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                    isDark
+                      ? "border-orange-500/40 text-orange-400 hover:bg-orange-500/10"
+                      : "border-orange-400/60 text-[#EA580C] hover:bg-orange-50"
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Adicionar mais uma entrega na rota ({extraStops.length + 1}/{MAX_ROUTE_STOPS})</span>
+                </button>
+              )}
 
               {/* Campo: Ponto de Referência / Tipo de Destino (Dropdown Seletor) */}
               <div className="space-y-1">

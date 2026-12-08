@@ -978,8 +978,8 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
       if (parsed?.fullAddress) {
         setCallForm((f) => ({
           ...f,
-          delivery: parsed.fullAddress,
-          delivery_number: parsed.number || f.delivery_number,
+          delivery: f.delivery.trim() ? f.delivery : parsed.fullAddress,
+          delivery_number: f.delivery_number.trim() ? f.delivery_number : (parsed.number || ""),
         }));
       }
     } catch (err) {
