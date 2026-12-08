@@ -823,13 +823,40 @@ const DriverPanel = () => {
 
   const [syncingWallet, setSyncingWallet] = useState(false);
 
+  const callSyncDriverWalletIntegrity = async () => {
+    const targetDriverUserId = effectiveDriverProfile?.user_id || user?.id;
+    if (!targetDriverUserId) {
+      return { data: null as any, error: null as any, schemaMissing: false };
+    }
+
+    const isSchemaCacheMissing = (err: any) =>
+      /PGRST202|42883|could not find the function|schema cache|does not exist/i.test(
+        `${err?.code || ""} ${err?.message || ""}`
+      );
+
+    let res = await (supabase as any).rpc("sync_driver_wallet_integrity", {
+      p_driver_id: targetDriverUserId,
+    });
+
+    if (res.error && isSchemaCacheMissing(res.error)) {
+      res = await (supabase as any).rpc("sync_driver_wallet_integrity");
+    }
+
+    if (res.error && isSchemaCacheMissing(res.error)) {
+      console.warn("[DriverPanel] sync_driver_wallet_integrity ausente no schema cache, usando leitura direta:", res.error);
+      return { data: null, error: null, schemaMissing: true };
+    }
+
+    return { data: res.data, error: res.error, schemaMissing: false };
+  };
+
   const syncDriverWallet = async () => {
     try {
       setSyncingWallet(true);
 
       let rpcData: any = null;
       try {
-        const { data, error } = await (supabase as any).rpc("sync_driver_wallet_integrity");
+        const { data, error } = await callSyncDriverWalletIntegrity();
         if (!error && data) {
           rpcData = data;
         } else if (error) {
@@ -888,7 +915,7 @@ const DriverPanel = () => {
 
           // Invoca auto-reparo e sincronização de carteira como garantia extra
           try {
-            await (supabase as any).rpc("sync_driver_wallet_integrity");
+            await callSyncDriverWalletIntegrity();
           } catch (syncEx) {
             console.warn("[DriverPanel] auto sync wallet warning:", syncEx);
           }
@@ -989,7 +1016,7 @@ const DriverPanel = () => {
 
       if (totalPending <= 0) {
         // Sincroniza a carteira e consulta o saldo atualizado diretamente do banco antes de validar
-        const { error: syncErr } = await (supabase as any).rpc("sync_driver_wallet_integrity");
+        const { error: syncErr } = await callSyncDriverWalletIntegrity();
 
         const [freshEarningsRes, freshWithdrawalsRes] = await Promise.all([
           supabase
@@ -1074,16 +1101,18 @@ const DriverPanel = () => {
 
       // Se a RPC não encontrou saldo em driver_earnings, sincroniza a carteira e tenta novamente
       if (error && /sem saldo disponível/i.test(error.message || "")) {
-        const { error: syncRetryErr } = await (supabase as any).rpc("sync_driver_wallet_integrity");
+        const { error: syncRetryErr, schemaMissing } = await callSyncDriverWalletIntegrity();
         if (syncRetryErr) {
           throw new Error(syncRetryErr.message || error.message || "Erro ao sincronizar saldo");
         }
-        const retry = await (supabase as any).rpc(
-          "request_withdrawal",
-          isPartial ? { p_amount: safeAmount } : undefined
-        );
-        rpcData = retry.data;
-        error = retry.error;
+        if (!schemaMissing) {
+          const retry = await (supabase as any).rpc(
+            "request_withdrawal",
+            isPartial ? { p_amount: safeAmount } : undefined
+          );
+          rpcData = retry.data;
+          error = retry.error;
+        }
       }
 
       // Fallback final via INSERT direto em withdrawal_requests se a RPC estiver ausente
