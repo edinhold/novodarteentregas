@@ -2,7 +2,7 @@
  * Configuração e carregador singleton da Google Maps JavaScript API & Geocoding API.
  */
 
-const FALLBACK_GOOGLE_MAPS_API_KEY = "AIzaSyDISt3hHEHO-hHJfmRTxxk5QthrnhoMou4";
+const FALLBACK_GOOGLE_MAPS_API_KEY = "AIzaSyAKw1wGCfb_vrwpmz2OBP5Qla2_Fpbf5cA";
 
 export const GOOGLE_MAPS_API_KEY: string =
   (typeof import.meta !== "undefined" &&
