@@ -1371,6 +1371,7 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
             .update(updatePayload)
             .eq("id", requestId);
         }
+        queryClient.invalidateQueries({ queryKey: ["my-credits"] });
         void notifyAvailableDrivers(String(requestId));
       }
 

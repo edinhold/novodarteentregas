@@ -674,7 +674,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     }
 
     if (rawKm <= 0 && hasAddress) {
-      rawKm = minKm > 0 ? minKm : 2.5;
+      rawKm = minKm > 0 ? minKm : 1.0;
     }
 
     const calc = calculateDeliveryFare(rawKm, deliveryConfig, manualKm, true);
@@ -889,11 +889,23 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
 
     const pickupAddress = formatStorePickupAddress(restaurant, restaurant?.address);
 
+    // Sincroniza a configuração vigente do admin antes de calcular e cobrar
+    let latestDeliveryConfig = deliveryConfig;
+    try {
+      const { data: freshCfg } = await (supabase as any).rpc("get_public_delivery_config");
+      if (freshCfg) {
+        latestDeliveryConfig = Array.isArray(freshCfg) ? freshCfg[0] : freshCfg;
+        queryClient.setQueryData(["delivery-config"], latestDeliveryConfig);
+      }
+    } catch {
+      // Mantém deliveryConfig atual se RPC falhar
+    }
+
     // Configuração de precificação oficial do admin
-    const { minKm } = getEffectiveDeliveryRates(deliveryConfig);
+    const { minKm } = getEffectiveDeliveryRates(latestDeliveryConfig);
     const rawDistanceToSend = manualKmVal ?? (finalDistance > 0 ? Number(finalDistance.toFixed(1)) : (fareDetails.rawKm > 0 ? fareDetails.rawKm : (minKm > 0 ? minKm : 1.0)));
     const distanceToSend = Math.max(rawDistanceToSend, minKm > 0 ? minKm : 1.0);
-    const calculatedFare = calculateDeliveryFare(distanceToSend, deliveryConfig, manualKmVal, true);
+    const calculatedFare = calculateDeliveryFare(distanceToSend, latestDeliveryConfig, manualKmVal, true);
     const effectiveKm = calculatedFare.effectiveKm;
     const finalCalculatedCost = Number(calculatedFare.totalCost ?? 0);
 
@@ -918,8 +930,9 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       if (error) throw error;
 
       // Grava imediatamente as coordenadas precisas de coleta e entrega e as observações completas na entrega criada
+      let chargedCost = finalCalculatedCost;
       if (requestId) {
-        await supabase
+        const { data: updatedReq } = await supabase
           .from("delivery_requests")
           .update({
             pickup_address: pickupAddress,
@@ -929,13 +942,19 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
             delivery_lng: finalCoordinates?.lng || null,
             notes: compiledNotes || null,
           })
-          .eq("id", requestId);
+          .eq("id", requestId)
+          .select("credit_cost")
+          .maybeSingle();
+
+        if (updatedReq?.credit_cost != null && Number(updatedReq.credit_cost) > 0) {
+          chargedCost = Number(updatedReq.credit_cost);
+        }
 
         // Dispara push de notificação a todos os motoristas cadastrados
         void notifyAvailableDrivers(String(requestId));
       }
 
-      toast.success(`🚀 Entrega solicitada! Valor: R$ ${finalCalculatedCost.toFixed(2).replace(".", ",")}. Notificando motoristas...`);
+      toast.success(`🚀 Entrega solicitada! Valor debitado: R$ ${chargedCost.toFixed(2).replace(".", ",")}. Notificando motoristas...`);
 
       // Limpa formulário
       setRecipientName("");
