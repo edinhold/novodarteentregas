@@ -399,6 +399,30 @@ describe("Blindagem da Carteira dos Motoristas e Integridade de Saldos", () => {
       expect(
         calculateDriverAvailableBalance(unmigratedEarnings, partialApprovedWithdrawal, refNow)
       ).toBe(40);
+
+      // Caso 4: Saque recusado ('rejected') que deixou earnings em 'requested' deve liberar o saldo para novo saque
+      const rejectedEarnings = [
+        { amount: 75.0, status: "requested", created_at: sameMonth },
+      ];
+      const rejectedWithdrawals = [
+        { amount: 75.0, status: "rejected", created_at: sameMonth },
+      ];
+      expect(
+        calculateDriverAvailableBalance(rejectedEarnings, rejectedWithdrawals, refNow)
+      ).toBe(75);
+
+      // Caso 5: Saque no início do mês referente a ganhos do mês anterior não deve zerar ganhos pendentes do mês atual
+      const prevMonth = "2026-10-30T20:00:00-03:00";
+      const crossMonthEarnings = [
+        { amount: 200.0, status: "settled", created_at: prevMonth },
+        { amount: 55.0, status: "pending", created_at: sameMonth },
+      ];
+      const crossMonthWithdrawals = [
+        { amount: 200.0, status: "approved", created_at: sameMonth },
+      ];
+      expect(
+        calculateDriverAvailableBalance(crossMonthEarnings, crossMonthWithdrawals, refNow)
+      ).toBe(55);
     });
   });
 });

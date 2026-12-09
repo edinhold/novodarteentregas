@@ -404,7 +404,7 @@ export const FinancialTab = () => {
       // 1. Validação backend: verifica se a solicitação ainda está pendente no banco
       const { data: currentReq, error: fetchErr } = await supabase
         .from("withdrawal_requests")
-        .select("id, status")
+        .select("id, status, driver_id, driver_user_id")
         .eq("id", withdrawalId)
         .maybeSingle();
 
@@ -430,6 +430,17 @@ export const FinancialTab = () => {
         .eq("status", "pending");
 
       if (updateErr) throw updateErr;
+
+      // Restaura ganhos que ficaram com status 'requested' para 'pending' para liberar novo saque ao motorista
+      const targetDriverIds = [currentReq.driver_id, currentReq.driver_user_id].filter(Boolean) as string[];
+      if (targetDriverIds.length > 0) {
+        const orFilter = targetDriverIds.map((id) => `driver_id.eq.${id}`).join(",");
+        await supabase
+          .from("driver_earnings")
+          .update({ status: "pending", updated_at: new Date().toISOString() })
+          .or(orFilter)
+          .eq("status", "requested");
+      }
 
       toast.success("Solicitação de antecipação negada com sucesso.");
 

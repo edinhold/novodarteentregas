@@ -25,10 +25,19 @@ export function calculateDriverAvailableBalance(
 
   const currentMonthEarnings = (earnings || []).filter((e) => isSameMonth(e.created_at));
 
-  // 1. Apenas ganhos estritamente com status 'pending' no mês atual
+  // 1. Ganhos pendentes no mês atual (e ganhos 'requested' órfãos quando não há saque pendente)
   const strictlyPending = currentMonthEarnings
     .filter((e) => e.status === "pending")
     .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  const hasPendingWithdrawal = (withdrawals || []).some((w) => w.status === "pending");
+  const currentMonthRequested = hasPendingWithdrawal
+    ? 0
+    : currentMonthEarnings
+        .filter((e) => e.status === "requested")
+        .reduce((sum, e) => sum + Number(e.amount || 0), 0);
+
+  const candidateAvailable = strictlyPending + currentMonthRequested;
 
   // 2. Proteção contábil: abate saques pendentes ou já aprovados no mês atual
   // para impedir que valores já pagos voltem a aparecer como disponíveis
@@ -49,7 +58,23 @@ export function calculateDriverAvailableBalance(
     Number((monthlyGenerated - monthlyWithdrawnOrPending).toFixed(2))
   );
 
-  return Number(Math.max(0, Math.min(strictlyPending, ledgerRemaining)).toFixed(2));
+  // Proteção contra saque no início do mês referente a ganhos do mês anterior:
+  // considera também o saldo global caso os ganhos anteriores constem no histórico.
+  const totalGenerated = (earnings || []).reduce((sum, e) => sum + Number(e.amount || 0), 0);
+  const totalWithdrawnOrPending = (withdrawals || [])
+    .filter((w) => w.status === "pending" || w.status === "approved")
+    .reduce((sum, w) => sum + Number(w.amount || 0), 0);
+  const allTimeRemaining = Math.max(
+    0,
+    Number((totalGenerated - totalWithdrawnOrPending).toFixed(2))
+  );
+
+  const effectiveCap =
+    allTimeRemaining > ledgerRemaining && strictlyPending > 0
+      ? Math.max(ledgerRemaining, Math.min(strictlyPending, allTimeRemaining))
+      : ledgerRemaining;
+
+  return Number(Math.max(0, Math.min(candidateAvailable, effectiveCap)).toFixed(2));
 }
 
 /**
