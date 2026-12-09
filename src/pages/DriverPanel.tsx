@@ -1003,8 +1003,8 @@ const DriverPanel = () => {
   const requestWithdrawal = async () => {
     setWithdrawalError(null);
 
-    if (hasPendingWithdrawal) {
-      const msg = "Você já possui uma solicitação de saque pendente. Aguarde a aprovação ou recusa do administrador.";
+    if (reachedDailyWithdrawalLimit) {
+      const msg = "Limite diário de 2 solicitações de saque por dia atingido. Tente novamente amanhã.";
       setWithdrawalError(msg);
       toast.error(msg);
       return;
@@ -1242,6 +1242,14 @@ const DriverPanel = () => {
     () => (withdrawals || []).some((w: any) => w.status === "pending"),
     [withdrawals]
   );
+  const todayWithdrawalsCount = useMemo(
+    () =>
+      (withdrawals || []).filter(
+        (w: any) => w?.created_at && isToday(new Date(w.created_at))
+      ).length,
+    [withdrawals]
+  );
+  const reachedDailyWithdrawalLimit = todayWithdrawalsCount >= 2;
 
   // Lista filtrada para o Histórico de Ganhos das Corridas
   const filteredEarnings = earnings.filter((e: any) => {
@@ -1848,11 +1856,23 @@ const DriverPanel = () => {
                         <span className="flex items-center gap-2">
                           <Wallet className="w-4 h-4 text-primary" /> Solicitar Saque
                         </span>
-                        {hasPendingWithdrawal && (
-                          <Badge variant="outline" className="text-[11px] border-amber-500/40 text-amber-600 dark:text-amber-400">
-                            ⏳ Aguardando Admin
+                        <div className="flex items-center gap-1.5">
+                          <Badge
+                            variant="outline"
+                            className={`text-[11px] ${
+                              reachedDailyWithdrawalLimit
+                                ? "border-destructive/40 text-destructive"
+                                : "border-primary/30 text-primary"
+                            }`}
+                          >
+                            Hoje: {todayWithdrawalsCount}/2
                           </Badge>
-                        )}
+                          {hasPendingWithdrawal && (
+                            <Badge variant="outline" className="text-[11px] border-amber-500/40 text-amber-600 dark:text-amber-400">
+                              ⏳ Aguardando Admin
+                            </Badge>
+                          )}
+                        </div>
                       </CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-2.5">
@@ -1940,13 +1960,13 @@ const DriverPanel = () => {
                         </div>
                       </div>
 
-                      {hasPendingWithdrawal && (
+                      {reachedDailyWithdrawalLimit && (
                         <p className="text-xs text-amber-600 dark:text-amber-400 text-center font-medium">
-                          Você já possui uma solicitação de saque pendente. Aguarde a aprovação ou recusa do administrador.
+                          Você atingiu o limite diário de 2 solicitações de saque hoje. Novas solicitações serão liberadas amanhã.
                         </p>
                       )}
 
-                      {!pixKey.trim() && pendingBalance > 0 && !hasPendingWithdrawal && (
+                      {!pixKey.trim() && pendingBalance > 0 && !reachedDailyWithdrawalLimit && (
                         <p className="text-xs text-amber-600 dark:text-amber-400 text-center font-medium">
                           Preencha sua chave PIX abaixo antes de confirmar a solicitação.
                         </p>
@@ -1961,7 +1981,7 @@ const DriverPanel = () => {
                       <Button
                         type="button"
                         onClick={requestWithdrawal}
-                        disabled={withdrawing}
+                        disabled={withdrawing || reachedDailyWithdrawalLimit}
                         className="w-full mt-1"
                         variant="default"
                       >
@@ -1970,8 +1990,8 @@ const DriverPanel = () => {
                             <Loader2 className="w-4 h-4 animate-spin" />
                             Processando solicitação...
                           </span>
-                        ) : hasPendingWithdrawal ? (
-                          "Solicitação Pendente no Admin"
+                        ) : reachedDailyWithdrawalLimit ? (
+                          "Limite Diário Atingido (2/2 hoje)"
                         ) : pendingBalance <= 0 ? (
                           "Solicitar Saque (Saldo R$ 0,00)"
                         ) : isPaymentDay ? (
