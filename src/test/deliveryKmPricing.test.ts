@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { calculateMultiStopSequentialFare } from "@/utils/deliveryPricing";
 
 interface DeliveryConfig {
   base_fee: number;
@@ -310,6 +311,49 @@ describe("Cálculo de KM e Taxas da Corrida (Lojista chamando Motorista)", () =>
       expect(res.kmCost).toBe(item.expectedKmCost);
       expect(res.totalCost).toBe(item.expectedTotal);
     }
+  });
+
+  it("multi-stop encadeado: cobra taxa de saída única na Parada 1 e soma KM sequencial de cada trecho", () => {
+    const adminConfig: DeliveryConfig = {
+      base_fee: 5.40,
+      fee_per_km: 1.70,
+      min_km: 0,
+      max_km: 0,
+      round_km_up: false,
+      dynamic_pricing_enabled: false,
+    };
+
+    // Trecho 1 (Loja -> D1): 2.0 km | Trecho 2 (D1 -> D2): 3.0 km | Trecho 3 (D2 -> D3): 1.5 km
+    // Total encadeado = 6.5 km | Total = 5.40 + (6.5 * 1.70 = 11.05) = 16.45
+    const seq = calculateMultiStopSequentialFare([2.0, 3.0, 1.5], adminConfig);
+
+    expect(seq.baseFee).toBe(5.40);
+    expect(seq.effectiveKm).toBe(6.5);
+    expect(seq.kmCost).toBe(11.05);
+    expect(seq.totalCost).toBe(16.45);
+    expect(seq.legs).toHaveLength(3);
+
+    // Parada 1 = Taxa de Saída (5.40) + 2.0 * 1.70 (3.40) = 8.80
+    expect(seq.legs[0].order).toBe(1);
+    expect(seq.legs[0].baseFee).toBe(5.40);
+    expect(seq.legs[0].kmCost).toBe(3.40);
+    expect(seq.legs[0].legTotal).toBe(8.80);
+
+    // Parada 2 = 0 saída + 3.0 * 1.70 (5.10) = 5.10
+    expect(seq.legs[1].order).toBe(2);
+    expect(seq.legs[1].baseFee).toBe(0);
+    expect(seq.legs[1].kmCost).toBe(5.10);
+    expect(seq.legs[1].legTotal).toBe(5.10);
+
+    // Parada 3 = 0 saída + 1.5 * 1.70 (2.55) = 2.55
+    expect(seq.legs[2].order).toBe(3);
+    expect(seq.legs[2].baseFee).toBe(0);
+    expect(seq.legs[2].kmCost).toBe(2.55);
+    expect(seq.legs[2].legTotal).toBe(2.55);
+
+    // Soma exata dos valores por parada bate com totalCost
+    const sumLegs = Number(seq.legs.reduce((acc, l) => acc + l.legTotal, 0).toFixed(2));
+    expect(sumLegs).toBe(seq.totalCost);
   });
 });
 

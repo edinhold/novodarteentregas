@@ -10,10 +10,12 @@ export {
   geocodeAddress,
   reverseGeocode,
   calculateRoute,
+  calculateMultiStopRoute,
   detectLocationCategory,
   extractHouseNumber,
   isWithinPrimaveraBounds,
   type MapboxParsedAddress,
   type MapboxRouteResult,
+  type MapboxMultiStopRouteResult,
   type LocationCategoryInfo,
 } from "@/services/mapbox";

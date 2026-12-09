@@ -38,13 +38,14 @@ import {
   geocodeAddress,
   reverseGeocode,
   calculateRoute,
+  calculateMultiStopRoute,
   detectLocationCategory,
   normalizePrimaveraAddressQuery,
 } from "@/services/geocodingService";
 import { PRIMAVERA_DO_LESTE } from "@/config/mapbox";
 import { DEFAULT_CENTER, resolveStoreCoordinates, formatStorePickupAddress, isWithinPrimaveraBounds } from "@/config/maps";
 import { isValidCoordinate } from "@/utils/geolocation";
-import { calculateDeliveryFare, getEffectiveDeliveryRates, resolveStoreDeliveryCost } from "@/utils/deliveryPricing";
+import { calculateDeliveryFare, calculateMultiStopSequentialFare, getEffectiveDeliveryRates, resolveStoreDeliveryCost } from "@/utils/deliveryPricing";
 import { notifyAvailableDrivers } from "@/lib/push";
 import { useDriverLocations } from "@/hooks/useDriverLocations";
 import StoreMiniTrackingMap from "./StoreMiniTrackingMap";
@@ -277,6 +278,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
   const [loadingRoute, setLoadingRoute] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [extraStops, setExtraStops] = useState<RouteExtraStop[]>([]);
+  const [routeLegsKm, setRouteLegsKm] = useState<number[]>([]);
   const suggestionsRef = useRef<HTMLDivElement>(null);
   const skipNextAutocompleteRef = useRef(false);
 
@@ -573,6 +575,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
 
     if (waypoints.length === 0 || !storeCoords) {
       setEstimatedDistanceKm(0);
+      setRouteLegsKm([]);
       setLoadingRoute(false);
       return;
     }
@@ -595,7 +598,29 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     };
 
     const calc = async () => {
+      try {
+        const multiRoute = await calculateMultiStopRoute(storeCoords, waypoints, { profile: "driving" });
+        if (!isCancelled && multiRoute?.legs?.length) {
+          const legsKm = multiRoute.legs.map((leg, idx) => {
+            const rawLegKm = leg.distanceKm > 0 ? leg.distanceKm : leg.distanceMeters / 1000;
+            const rounded = Number(rawLegKm.toFixed(1));
+            if (rounded > 0) return rounded;
+            const pFrom = idx === 0 ? storeCoords : waypoints[idx - 1];
+            const pTo = waypoints[idx];
+            return calcSegmentFallbackKm(pFrom, pTo);
+          });
+          const totalKm = Number(legsKm.reduce((acc, k) => acc + k, 0).toFixed(1));
+          setRouteLegsKm(legsKm);
+          setEstimatedDistanceKm(totalKm > 0 ? totalKm : 1.0);
+          setLoadingRoute(false);
+          return;
+        }
+      } catch (err) {
+        console.warn("[StoreModernDashboard] calculateMultiStopRoute falhou, usando cálculo sequencial por trecho:", err);
+      }
+
       let totalKm = 0;
+      const fallbackLegs: number[] = [];
       let prevPoint = storeCoords;
 
       for (const nextPoint of waypoints) {
@@ -617,12 +642,14 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
         if (segKm <= 0) {
           segKm = calcSegmentFallbackKm(prevPoint, nextPoint);
         }
+        fallbackLegs.push(segKm);
         totalKm += segKm;
         prevPoint = nextPoint;
       }
 
       if (!isCancelled) {
         const finalTotal = Number(totalKm.toFixed(1));
+        setRouteLegsKm(fallbackLegs);
         setEstimatedDistanceKm(finalTotal > 0 ? finalTotal : 1.0);
         setLoadingRoute(false);
       }
@@ -819,6 +846,12 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
 
     const resolvedExtraAddresses: string[] = [];
     const resolvedExtraCoords: Array<{ lat: number; lng: number }> = [];
+    const resolvedExtraStopsMeta: Array<{
+      address: string;
+      recipientName: string;
+      coordinates: { lat: number; lng: number } | null;
+    }> = [];
+
     for (let idx = 0; idx < extraStops.length; idx++) {
       const stop = extraStops[idx];
       if (!stop.address.trim()) continue;
@@ -837,30 +870,35 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       if (stopCoords) resolvedExtraCoords.push(stopCoords);
       const formattedStop = `${stop.address.trim()}${stop.streetNumber.trim() && !stop.address.includes(stop.streetNumber.trim()) ? `, ${stop.streetNumber.trim()}` : ""}${stop.recipientName.trim() ? ` (${stop.recipientName.trim()})` : ""}`;
       resolvedExtraAddresses.push(`Parada ${idx + 2}: ${formattedStop}`);
+      resolvedExtraStopsMeta.push({
+        address: `${stop.address.trim()}${stop.streetNumber.trim() && !stop.address.includes(stop.streetNumber.trim()) ? `, ${stop.streetNumber.trim()}` : ""} - Primavera do Leste`,
+        recipientName: stop.recipientName.trim(),
+        coordinates: stopCoords,
+      });
     }
 
-    // Se houver paradas adicionais com coordenadas recém-resolvidas, garante soma da distância total da rota
+    // Recalcula rota encadeada completa (Loja -> Parada 1 -> Parada 2 -> ...) via waypoints sequenciais
+    let finalLegsKm = [...routeLegsKm];
     if (resolvedExtraCoords.length > 0 && storeCoords && manualKmVal == null) {
       const allWaypoints = [
         ...(finalCoordinates ? [finalCoordinates] : []),
         ...resolvedExtraCoords,
       ];
-      let sumKm = 0;
-      let prevPt = storeCoords;
-      for (const wp of allWaypoints) {
-        try {
-          const seg = await calculateRoute(prevPt, wp, { profile: "driving" });
-          if (seg?.distanceKm && seg.distanceKm > 0) {
-            sumKm += Number(seg.distanceKm.toFixed(1));
+      try {
+        const multiRes = await calculateMultiStopRoute(storeCoords, allWaypoints, { profile: "driving" });
+        if (multiRes?.legs?.length) {
+          finalLegsKm = multiRes.legs.map((leg) =>
+            Math.max(0.1, Number((leg.distanceKm > 0 ? leg.distanceKm : leg.distanceMeters / 1000).toFixed(1)))
+          );
+          const sumKm = Number(finalLegsKm.reduce((acc, k) => acc + k, 0).toFixed(1));
+          if (sumKm > 0) {
+            finalDistance = sumKm;
+            setRouteLegsKm(finalLegsKm);
+            setEstimatedDistanceKm(finalDistance);
           }
-        } catch {
-          // Mantém soma parcial
         }
-        prevPt = wp;
-      }
-      if (sumKm > 0) {
-        finalDistance = Number(sumKm.toFixed(1));
-        setEstimatedDistanceKm(finalDistance);
+      } catch {
+        // Mantém fallback parcial
       }
     }
 
@@ -918,40 +956,89 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
 
     setIsSubmitting(true);
     try {
-      const { data: requestId, error } = await supabase.rpc("deduct_credits_for_delivery", {
-        p_pickup_address: pickupAddress,
-        p_delivery_address: fullAddress,
-        p_notes: compiledNotes || null,
-        p_restaurant_id: restaurant?.id || null,
-        p_distance_km: effectiveKm,
-        p_preferred_driver_id: null,
-      } as any);
-
-      if (error) throw error;
-
-      // Grava imediatamente as coordenadas precisas de coleta e entrega e as observações completas na entrega criada
       let chargedCost = finalCalculatedCost;
-      if (requestId) {
-        const { data: updatedReq } = await supabase
-          .from("delivery_requests")
-          .update({
+      let createdGroupIds: string[] = [];
+      let requestId: string | null = null;
+
+      // Quando houver múltiplas paradas na mesma chamada, cria o grupo encadeado (1 taxa de saída + soma dos trechos)
+      if (resolvedExtraStopsMeta.length > 0) {
+        const allStopsForGroup = [
+          {
+            stop_order: 1,
             pickup_address: pickupAddress,
-            pickup_lat: storeCoords.lat,
-            pickup_lng: storeCoords.lng,
-            delivery_lat: finalCoordinates?.lat || null,
-            delivery_lng: finalCoordinates?.lng || null,
-            notes: compiledNotes || null,
-          })
-          .eq("id", requestId)
-          .select("credit_cost")
-          .maybeSingle();
+            delivery_address: baseFullAddress,
+            delivery_lat: finalCoordinates?.lat ?? null,
+            delivery_lng: finalCoordinates?.lng ?? null,
+            distance_km: finalLegsKm[0] > 0 ? finalLegsKm[0] : Math.max(Number((effectiveKm / (resolvedExtraStopsMeta.length + 1)).toFixed(1)), 0.5),
+            notes: `[Parada 1/${resolvedExtraStopsMeta.length + 1}] ${compiledNotes}`.trim(),
+          },
+          ...resolvedExtraStopsMeta.map((s, idx) => ({
+            stop_order: idx + 2,
+            pickup_address: pickupAddress,
+            delivery_address: s.address,
+            delivery_lat: s.coordinates?.lat ?? null,
+            delivery_lng: s.coordinates?.lng ?? null,
+            distance_km: finalLegsKm[idx + 1] > 0 ? finalLegsKm[idx + 1] : Math.max(Number((effectiveKm / (resolvedExtraStopsMeta.length + 1)).toFixed(1)), 0.5),
+            notes: `[Parada ${idx + 2}/${resolvedExtraStopsMeta.length + 1}]${s.recipientName ? ` Destinatário: ${s.recipientName}` : ""}${compiledNotes ? ` • ${compiledNotes}` : ""}`.trim(),
+          })),
+        ];
 
-        if (updatedReq?.credit_cost != null && Number(updatedReq.credit_cost) > 0) {
-          chargedCost = Number(updatedReq.credit_cost);
+        const groupId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-0000-4000-8000-000000000000`;
+        const { data: groupRes, error: groupErr } = await (supabase as any).rpc("create_delivery_group", {
+          p_group_id: groupId,
+          p_group_name: `Rota ${allStopsForGroup.length} entregas`,
+          p_items: allStopsForGroup,
+          p_restaurant_id: restaurant?.id || null,
+          p_notes: compiledNotes || null,
+        });
+
+        if (!groupErr && groupRes) {
+          createdGroupIds = Array.isArray(groupRes.created_ids) ? groupRes.created_ids : [];
+          if (groupRes.total_cost != null && Number(groupRes.total_cost) > 0) {
+            chargedCost = Number(groupRes.total_cost);
+          }
+          requestId = createdGroupIds[0] || null;
+          for (const createdId of createdGroupIds) {
+            void notifyAvailableDrivers(String(createdId));
+          }
         }
+      }
 
-        // Dispara push de notificação a todos os motoristas cadastrados
-        void notifyAvailableDrivers(String(requestId));
+      // Fluxo padrão de chamada única (ou fallback caso create_delivery_group não esteja disponível)
+      if (!requestId && createdGroupIds.length === 0) {
+        const { data: singleId, error } = await supabase.rpc("deduct_credits_for_delivery", {
+          p_pickup_address: pickupAddress,
+          p_delivery_address: fullAddress,
+          p_notes: compiledNotes || null,
+          p_restaurant_id: restaurant?.id || null,
+          p_distance_km: effectiveKm,
+          p_preferred_driver_id: null,
+        } as any);
+
+        if (error) throw error;
+        requestId = singleId ? String(singleId) : null;
+
+        if (requestId) {
+          const { data: updatedReq } = await supabase
+            .from("delivery_requests")
+            .update({
+              pickup_address: pickupAddress,
+              pickup_lat: storeCoords.lat,
+              pickup_lng: storeCoords.lng,
+              delivery_lat: finalCoordinates?.lat || null,
+              delivery_lng: finalCoordinates?.lng || null,
+              notes: compiledNotes || null,
+            })
+            .eq("id", requestId)
+            .select("credit_cost")
+            .maybeSingle();
+
+          if (updatedReq?.credit_cost != null && Number(updatedReq.credit_cost) > 0) {
+            chargedCost = Number(updatedReq.credit_cost);
+          }
+
+          void notifyAvailableDrivers(String(requestId));
+        }
       }
 
       toast.success(`🚀 Entrega solicitada! Valor debitado: R$ ${chargedCost.toFixed(2).replace(".", ",")}. Notificando motoristas...`);
@@ -961,6 +1048,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       setAddressInput("");
       setStreetNumber("");
       setExtraStops([]);
+      setRouteLegsKm([]);
       setObservation("");
       setAdditionalNotes("");
       setDeliveryCoordinates(null);
@@ -1704,14 +1792,37 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
                       )}
                     </div>
 
-                    {/* Detalhamento do Cálculo: Taxa de Saída + KM Rodado */}
+                    {/* Detalhamento do Cálculo: Taxa de Saída Única + Trechos Encadeados */}
                     <div className="p-2.5 rounded-xl bg-background/60 border border-border/50 text-xs space-y-1.5">
                       <div className="flex items-center justify-between text-muted-foreground">
-                        <span>Taxa de saída (partida):</span>
+                        <span>Taxa de saída única (partida):</span>
                         <strong className="text-foreground">R$ {fareDetails.baseFee.toFixed(2).replace(".", ",")}</strong>
                       </div>
+                      {routeLegsKm.length > 1 && (() => {
+                        const seqBreakdown = calculateMultiStopSequentialFare(
+                          routeLegsKm,
+                          deliveryConfig,
+                          manualDistanceEnabled && parseFloat(manualDistanceKm) > 0 ? parseFloat(manualDistanceKm) : null
+                        );
+                        return (
+                          <div className="space-y-1 pt-0.5 border-t border-border/30">
+                            {seqBreakdown.legs.map((leg) => (
+                              <div key={leg.order} className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                <span>
+                                  Parada {leg.order} ({leg.order === 1 ? "Loja → Destino 1" : `Destino ${leg.order - 1} → ${leg.order}`} • {leg.distanceKm.toFixed(1)} km):
+                                </span>
+                                <strong className="text-foreground">
+                                  {leg.order === 1 ? `Saída + R$ ${leg.kmCost.toFixed(2).replace(".", ",")}` : `+ R$ ${leg.kmCost.toFixed(2).replace(".", ",")}`}
+                                </strong>
+                              </div>
+                            ))}
+                          </div>
+                        );
+                      })()}
                       <div className="flex items-center justify-between text-muted-foreground">
-                        <span>KM rodado ({fareDetails.effectiveKm.toFixed(1)} km × R$ {fareDetails.feePerKm.toFixed(2).replace(".", ",")}/km):</span>
+                        <span>
+                          {routeLegsKm.length > 1 ? "KM total encadeado" : "KM rodado"} ({fareDetails.effectiveKm.toFixed(1)} km × R$ {fareDetails.feePerKm.toFixed(2).replace(".", ",")}/km):
+                        </span>
                         <strong className="text-foreground">+ R$ {fareDetails.kmCost.toFixed(2).replace(".", ",")}</strong>
                       </div>
                       <div className="border-t border-border/50 pt-1 flex items-center justify-between font-bold text-xs text-[#EA580C]">

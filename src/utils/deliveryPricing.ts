@@ -173,3 +173,60 @@ export function resolveStoreDeliveryCost(
   const driverFee = Number(req.driver_fee || 0);
   return driverFee > 0 && !isNaN(driverFee) ? Number(driverFee.toFixed(2)) : 0;
 }
+
+export interface MultiStopLegFare {
+  order: number;
+  distanceKm: number;
+  baseFee: number;
+  kmCost: number;
+  legTotal: number;
+}
+
+export interface MultiStopSequentialFareResult extends CalculatedDeliveryFare {
+  legs: MultiStopLegFare[];
+}
+
+/**
+ * Calcula frete encadeado (ponto a ponto) para chamadas com múltiplas paradas:
+ * - Taxa de Saída cobrada UMA única vez (na Parada 1)
+ * - Parada 1 = Taxa de Saída + (KM_trecho_1 * Valor_por_KM)
+ * - Parada N (N >= 2) = (KM_trecho_N * Valor_por_KM)
+ * - Total = Taxa de Saída + (KM_total_encadeado * Valor_por_KM)
+ */
+export function calculateMultiStopSequentialFare(
+  legsKm: number[],
+  config?: DeliveryPricingConfig | null,
+  manualDistanceKm?: number | null
+): MultiStopSequentialFareResult {
+  const validLegs = (legsKm || []).map((km) => Math.max(0, Number(Number(km || 0).toFixed(1))));
+  const rawTotalKm = Number(validLegs.reduce((sum, km) => sum + km, 0).toFixed(1));
+
+  const totalCalc = calculateDeliveryFare(rawTotalKm, config, manualDistanceKm, validLegs.length > 0);
+  if (!totalCalc.totalCost || validLegs.length === 0) {
+    return { ...totalCalc, legs: [] };
+  }
+
+  let allocatedKmCost = 0;
+  const totalKmCost = totalCalc.kmCost;
+  const legs: MultiStopLegFare[] = validLegs.map((legKm, idx) => {
+    const isLast = idx === validLegs.length - 1;
+    const legKmCost = isLast
+      ? Number(Math.max(0, totalKmCost - allocatedKmCost).toFixed(2))
+      : Number((legKm * totalCalc.feePerKm).toFixed(2));
+    allocatedKmCost += legKmCost;
+
+    const legBaseFee = idx === 0 ? totalCalc.baseFee : 0;
+    return {
+      order: idx + 1,
+      distanceKm: legKm,
+      baseFee: legBaseFee,
+      kmCost: legKmCost,
+      legTotal: Number((legBaseFee + legKmCost).toFixed(2)),
+    };
+  });
+
+  return {
+    ...totalCalc,
+    legs,
+  };
+}
