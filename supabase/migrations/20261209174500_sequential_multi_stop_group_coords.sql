@@ -2,6 +2,8 @@
 -- Parada 1 = Taxa de Saída + (KM_trecho_1 * Valor/km), Parada N = (KM_trecho_N * Valor/km),
 -- mantendo 1 única Taxa de Saída para todo o grupo encadeado.
 
+DROP FUNCTION IF EXISTS public.create_delivery_group(uuid, text, jsonb, uuid, text);
+
 CREATE OR REPLACE FUNCTION public.create_delivery_group(
   p_group_id uuid,
   p_group_name text,
