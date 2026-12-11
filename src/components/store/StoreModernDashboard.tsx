@@ -231,7 +231,7 @@ interface StoreModernDashboardProps {
   onSignOut?: () => void;
 }
 
-const MAX_ROUTE_STOPS = 5;
+const DEFAULT_MAX_ROUTE_STOPS = 10;
 
 interface RouteExtraStop {
   id: string;
@@ -273,6 +273,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
   const [searchingAddress, setSearchingAddress] = useState(false);
   const [deliveryCoordinates, setDeliveryCoordinates] = useState<{ lat: number; lng: number } | null>(null);
   const [estimatedDistanceKm, setEstimatedDistanceKm] = useState<number>(0);
+  const [estimatedDurationMin, setEstimatedDurationMin] = useState<number>(0);
   const [manualDistanceEnabled, setManualDistanceEnabled] = useState(false);
   const [manualDistanceKm, setManualDistanceKm] = useState("");
   const [loadingRoute, setLoadingRoute] = useState(false);
@@ -376,6 +377,11 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     if (!rawDeliveryConfig) return null;
     return Array.isArray(rawDeliveryConfig) ? rawDeliveryConfig[0] : rawDeliveryConfig;
   }, [rawDeliveryConfig]);
+
+  const MAX_ROUTE_STOPS = Math.max(
+    2,
+    Number((deliveryConfig as any)?.max_stops_per_route ?? DEFAULT_MAX_ROUTE_STOPS) || DEFAULT_MAX_ROUTE_STOPS
+  );
 
   // Sincronização em tempo real caso o admin ligue/desligue a tarifa dinâmica ou altere taxas
   useEffect(() => {
@@ -575,6 +581,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
 
     if (waypoints.length === 0 || !storeCoords) {
       setEstimatedDistanceKm(0);
+      setEstimatedDurationMin(0);
       setRouteLegsKm([]);
       setLoadingRoute(false);
       return;
@@ -609,9 +616,17 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
             const pTo = waypoints[idx];
             return calcSegmentFallbackKm(pFrom, pTo);
           });
-          const totalKm = Number(legsKm.reduce((acc, k) => acc + k, 0).toFixed(1));
+          const totalKm = Number(
+            (multiRoute.totalDistanceKm > 0
+              ? multiRoute.totalDistanceKm
+              : legsKm.reduce((acc, k) => acc + k, 0)
+            ).toFixed(1)
+          );
           setRouteLegsKm(legsKm);
           setEstimatedDistanceKm(totalKm > 0 ? totalKm : 1.0);
+          setEstimatedDurationMin(
+            multiRoute.totalDurationMin > 0 ? Math.max(1, Math.round(multiRoute.totalDurationMin)) : 0
+          );
           setLoadingRoute(false);
           return;
         }
@@ -651,6 +666,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
         const finalTotal = Number(totalKm.toFixed(1));
         setRouteLegsKm(fallbackLegs);
         setEstimatedDistanceKm(finalTotal > 0 ? finalTotal : 1.0);
+        setEstimatedDurationMin(0);
         setLoadingRoute(false);
       }
     };
@@ -1620,13 +1636,51 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
                         <span className="text-xs font-bold text-[#EA580C]">
                           Parada {idx + 2} da rota
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => setExtraStops((prev) => prev.filter((s) => s.id !== stop.id))}
-                          className="text-[11px] text-red-500 hover:text-red-600 font-semibold cursor-pointer"
-                        >
-                          Remover
-                        </button>
+                        <div className="flex items-center gap-2">
+                          {extraStops.length > 1 && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() =>
+                                  setExtraStops((prev) => {
+                                    if (idx <= 0) return prev;
+                                    const next = [...prev];
+                                    [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                    return next;
+                                  })
+                                }
+                                title="Mover parada para cima"
+                                className="px-1.5 py-0.5 rounded border border-border text-[10px] font-bold disabled:opacity-30 cursor-pointer"
+                              >
+                                ↑
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === extraStops.length - 1}
+                                onClick={() =>
+                                  setExtraStops((prev) => {
+                                    if (idx >= prev.length - 1) return prev;
+                                    const next = [...prev];
+                                    [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                    return next;
+                                  })
+                                }
+                                title="Mover parada para baixo"
+                                className="px-1.5 py-0.5 rounded border border-border text-[10px] font-bold disabled:opacity-30 cursor-pointer"
+                              >
+                                ↓
+                              </button>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setExtraStops((prev) => prev.filter((s) => s.id !== stop.id))}
+                            className="text-[11px] text-red-500 hover:text-red-600 font-semibold cursor-pointer"
+                          >
+                            Remover
+                          </button>
+                        </div>
                       </div>
                       <input
                         type="text"
@@ -1786,7 +1840,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
                             {fareDetails.effectiveKm.toFixed(1)} km
                           </span>
                           <span className="text-[10px] text-muted-foreground block mt-0.5">
-                            ~{Math.max(4, Math.round(fareDetails.effectiveKm * 2.5))} min de trajeto
+                            ~{estimatedDurationMin > 0 ? estimatedDurationMin : Math.max(4, Math.round(fareDetails.effectiveKm * 2.5))} min de trajeto
                           </span>
                         </div>
                       )}
