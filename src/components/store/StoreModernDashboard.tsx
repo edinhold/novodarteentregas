@@ -378,6 +378,8 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     return Array.isArray(rawDeliveryConfig) ? rawDeliveryConfig[0] : rawDeliveryConfig;
   }, [rawDeliveryConfig]);
 
+  const multiStopEnabled = Boolean((deliveryConfig as any)?.multi_stop_enabled === true);
+
   const MAX_ROUTE_STOPS = Math.max(
     2,
     Number((deliveryConfig as any)?.max_stops_per_route ?? DEFAULT_MAX_ROUTE_STOPS) || DEFAULT_MAX_ROUTE_STOPS
@@ -868,7 +870,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       coordinates: { lat: number; lng: number } | null;
     }> = [];
 
-    for (let idx = 0; idx < extraStops.length; idx++) {
+    for (let idx = 0; multiStopEnabled && idx < extraStops.length; idx++) {
       const stop = extraStops[idx];
       if (!stop.address.trim()) continue;
       let stopCoords = stop.coordinates;
@@ -1084,12 +1086,12 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
   };
 
   const hasActiveOrBuildingRoute = Boolean(
-    addressInput.trim().length >= 3 || extraStops.length > 0 || activeRequest
+    multiStopEnabled && (addressInput.trim().length >= 3 || extraStops.length > 0 || activeRequest)
   );
 
   // Adiciona uma nova parada na rota atual respeitando o limite configurado ou rola até o formulário
   const handleAddExtraStopOrScroll = () => {
-    if (hasActiveOrBuildingRoute && addressInput.trim().length >= 3) {
+    if (multiStopEnabled && hasActiveOrBuildingRoute && addressInput.trim().length >= 3) {
       if (extraStops.length + 1 >= MAX_ROUTE_STOPS) {
         toast.info(`Limite máximo de ${MAX_ROUTE_STOPS} entregas por rota atingido.`);
       } else {
@@ -1622,8 +1624,8 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
                 </div>
               </div>
 
-              {/* Paradas adicionais na mesma rota */}
-              {extraStops.length > 0 && (
+              {/* Paradas adicionais na mesma rota (apenas quando multi_stop_enabled estiver ativo no Admin) */}
+              {multiStopEnabled && extraStops.length > 0 && (
                 <div className="space-y-2.5 pt-1">
                   {extraStops.map((stop, idx) => (
                     <div
@@ -1741,7 +1743,7 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
                 </div>
               )}
 
-              {addressInput.trim().length >= 3 && extraStops.length + 1 < MAX_ROUTE_STOPS && (
+              {multiStopEnabled && addressInput.trim().length >= 3 && extraStops.length + 1 < MAX_ROUTE_STOPS && (
                 <button
                   type="button"
                   onClick={handleAddExtraStopOrScroll}

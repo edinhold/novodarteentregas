@@ -40,6 +40,7 @@ const FeesConfigTab = () => {
     round_km_up: false,
     dynamic_pricing_enabled: false,
     dynamic_fee_per_km: "0",
+    multi_stop_enabled: false,
   });
 
   const { data: rawConfig, isLoading: configLoading } = useQuery({
@@ -143,6 +144,7 @@ const FeesConfigTab = () => {
         round_km_up: !!(config as any).round_km_up,
         dynamic_pricing_enabled: parsedDynamicEnabled,
         dynamic_fee_per_km: parsedDynamicEnabled && Number(parsedDynamicFee) > 0 ? parsedDynamicFee : "",
+        multi_stop_enabled: (config as any).multi_stop_enabled === true,
       });
     }
   }, [config]);
@@ -286,6 +288,60 @@ const FeesConfigTab = () => {
     }
   };
 
+  const handleToggleMultiStop = async (checked: boolean) => {
+    setForm((prev) => ({ ...prev, multi_stop_enabled: checked }));
+    isSavingRef.current = true;
+    try {
+      const payload = {
+        multi_stop_enabled: checked,
+        updated_at: new Date().toISOString(),
+      };
+      let savedRecord: any = null;
+      if (config?.id) {
+        const { data, error } = await supabase
+          .from("delivery_config")
+          .update(payload as any)
+          .eq("id", config.id)
+          .select()
+          .maybeSingle();
+        if (error) throw error;
+        savedRecord = data;
+      } else {
+        const { data: existing } = await supabase.from("delivery_config").select("id").limit(1).maybeSingle();
+        if (existing?.id) {
+          const { data, error } = await supabase
+            .from("delivery_config")
+            .update(payload as any)
+            .eq("id", existing.id)
+            .select()
+            .maybeSingle();
+          if (error) throw error;
+          savedRecord = data;
+        }
+      }
+
+      const recordToCache = savedRecord || { ...(config || {}), ...payload };
+      queryClient.setQueryData(["admin-delivery-config"], recordToCache);
+      queryClient.setQueryData(["delivery-config"], recordToCache);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["delivery-config"] }),
+        queryClient.invalidateQueries({ queryKey: ["public-delivery-config"] }),
+      ]);
+      toast.success(
+        checked
+          ? "Solicitações com múltiplas entregas ATIVADAS!"
+          : "⏸️ Solicitações com múltiplas entregas PAUSADAS!"
+      );
+    } catch (err: any) {
+      setForm((prev) => ({ ...prev, multi_stop_enabled: !checked }));
+      toast.error(err?.message || "Erro ao atualizar configuração de múltiplas entregas.");
+    } finally {
+      setTimeout(() => {
+        isSavingRef.current = false;
+      }, 400);
+    }
+  };
+
   const handleSaveDynamicPricing = async () => {
     const parsedFee = parseFloat(form.dynamic_fee_per_km);
     if (form.dynamic_pricing_enabled && (isNaN(parsedFee) || parsedFee <= 0)) {
@@ -359,6 +415,7 @@ const FeesConfigTab = () => {
           round_km_up: form.round_km_up,
           dynamic_pricing_enabled: dynamicPricingEnabledVal,
           dynamic_fee_per_km: dynamicFeePerKmVal,
+          multi_stop_enabled: form.multi_stop_enabled,
           updated_at: new Date().toISOString(),
         };
 
@@ -551,6 +608,39 @@ const FeesConfigTab = () => {
             <p className="text-xs text-muted-foreground">Cobrar apenas quilômetros cheios (ex: 3.2km → 4km)</p>
           </div>
           <Switch checked={form.round_km_up} onCheckedChange={(v) => setForm(f => ({ ...f, round_km_up: v }))} />
+        </div>
+
+        {/* Controle de Solicitações com Múltiplas Entregas */}
+        <div
+          className={`flex items-center justify-between gap-3 p-3 rounded-lg border transition-colors ${
+            form.multi_stop_enabled
+              ? "bg-emerald-500/10 border-emerald-500/30"
+              : "bg-amber-500/10 border-amber-500/30"
+          }`}
+        >
+          <div className="space-y-0.5">
+            <Label className="font-semibold flex items-center gap-2">
+              Solicitações com Múltiplas Entregas
+              <span
+                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                  form.multi_stop_enabled
+                    ? "bg-emerald-600 text-white"
+                    : "bg-amber-600 text-white"
+                }`}
+              >
+                {form.multi_stop_enabled ? "Ativo" : "Pausado"}
+              </span>
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {form.multi_stop_enabled
+                ? "Lojistas podem adicionar múltiplas paradas na mesma rota."
+                : "Pausado: lojistas enviam apenas uma entrega por chamada."}
+            </p>
+          </div>
+          <Switch
+            checked={form.multi_stop_enabled}
+            onCheckedChange={handleToggleMultiStop}
+          />
         </div>
 
         {/* Taxa do App por Corrida (%) com visualização explicativa */}
