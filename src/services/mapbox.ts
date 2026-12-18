@@ -704,13 +704,12 @@ async function fetchPhotonSuggestions(
             cat.type === "neighborhood"
               ? "neighborhood"
               : cat.type === "condominium" || cat.type === "commercial"
-              ? "locality"
-              : "address";
+                ? "locality"
+                : "address";
 
           results.push({
-            fullAddress: `${road}${hNum ? ", " + hNum : ""}${
-              suburb && suburb.toLowerCase() !== road.toLowerCase() ? ", " + suburb : ""
-            }, Primavera do Leste - MT`,
+            fullAddress: `${road}${hNum ? ", " + hNum : ""}${suburb && suburb.toLowerCase() !== road.toLowerCase() ? ", " + suburb : ""
+              }, Primavera do Leste - MT`,
             street: road,
             number: hNum,
             neighborhood: suburb.toLowerCase() === road.toLowerCase() ? "" : suburb,
@@ -807,8 +806,8 @@ async function fetchNominatimSuggestions(
               cat.type === "neighborhood"
                 ? "neighborhood"
                 : cat.type === "condominium" || cat.type === "commercial"
-                ? "locality"
-                : "address";
+                  ? "locality"
+                  : "address";
             results.push({
               fullAddress: `${road}${hNum ? ", " + hNum : ""}${suburb && suburb.toLowerCase() !== road.toLowerCase() ? ", " + suburb : ""}, Primavera do Leste - MT`,
               street: road,
@@ -931,12 +930,12 @@ function parseGoogleGeocodeResult(
   const featureType = result.types?.includes("street_address") || result.types?.includes("premise")
     ? "address"
     : result.types?.includes("route")
-    ? "street"
-    : result.types?.includes("sublocality") || result.types?.includes("neighborhood")
-    ? "neighborhood"
-    : result.types?.includes("locality")
-    ? "place"
-    : "poi";
+      ? "street"
+      : result.types?.includes("sublocality") || result.types?.includes("neighborhood")
+        ? "neighborhood"
+        : result.types?.includes("locality")
+          ? "place"
+          : "poi";
 
   const streetWithNumber =
     street && number && !street.includes(number) ? `${street}, ${number}` : street || number;
@@ -1072,8 +1071,8 @@ async function fetchGoogleDirectionsRoute(
       profile === "cycling"
         ? maps.TravelMode?.BICYCLING || "BICYCLING"
         : profile === "walking"
-        ? maps.TravelMode?.WALKING || "WALKING"
-        : maps.TravelMode?.DRIVING || "DRIVING";
+          ? maps.TravelMode?.WALKING || "WALKING"
+          : maps.TravelMode?.DRIVING || "DRIVING";
 
     const directionsService = new maps.DirectionsService();
     const result: any = await new Promise((resolve) => {
@@ -1102,9 +1101,9 @@ async function fetchGoogleDirectionsRoute(
 
     const geometry: [number, number][] = Array.isArray(route.overview_path)
       ? route.overview_path.map((pt: any) => [
-          typeof pt.lat === "function" ? pt.lat() : Number(pt.lat),
-          typeof pt.lng === "function" ? pt.lng() : Number(pt.lng),
-        ])
+        typeof pt.lat === "function" ? pt.lat() : Number(pt.lat),
+        typeof pt.lng === "function" ? pt.lng() : Number(pt.lng),
+      ])
       : [];
 
     return {
@@ -1259,8 +1258,8 @@ export async function searchAddressSuggestions(
         if (!isRelevantAddressCandidate(n, trimmed, detectedNumber)) continue;
         const already = parsedList.some(
           (p) => Math.abs(p.coordinates.latitude - n.coordinates.latitude) < 0.0005 &&
-                 Math.abs(p.coordinates.longitude - n.coordinates.longitude) < 0.0005 &&
-                 p.street.toLowerCase() === n.street.toLowerCase()
+            Math.abs(p.coordinates.longitude - n.coordinates.longitude) < 0.0005 &&
+            p.street.toLowerCase() === n.street.toLowerCase()
         );
         if (!already) {
           parsedList.push(n);
@@ -1276,8 +1275,8 @@ export async function searchAddressSuggestions(
       specificResults.length > 0
         ? specificResults
         : isCityOnlyQuery
-        ? parsedList
-        : [];
+          ? parsedList
+          : [];
 
     // Ordena por aderência textual e especificidade (rua/endereço/condomínio/bairro)
     const queryTokens = extractSignificantQueryTokens(trimmed, detectedNumber);
@@ -1543,9 +1542,9 @@ function calculateHaversineFallback(
   const a =
     Math.sin(dLat / 2) * Math.sin(dLat / 2) +
     Math.cos((origin.lat * Math.PI) / 180) *
-      Math.cos((destination.lat * Math.PI) / 180) *
-      Math.sin(dLon / 2) *
-      Math.sin(dLon / 2);
+    Math.cos((destination.lat * Math.PI) / 180) *
+    Math.sin(dLon / 2) *
+    Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   const rawDistKm = R * c;
   const gridDistKm = Math.max(0.5, Number((rawDistKm * 1.25).toFixed(2)));
@@ -1616,8 +1615,8 @@ export async function calculateRoute(
     profile === "cycling"
       ? "cycling"
       : profile === "walking"
-      ? "walking"
-      : "driving";
+        ? "walking"
+        : "driving";
 
   // ORDEM ESTRITA MAPBOX: {origem_lng},{origem_lat};{destino_lng},{destino_lat}
   const coordinatesParam = `${origin.lng},${origin.lat};${destination.lng},${destination.lat}`;
@@ -1761,13 +1760,161 @@ function haversineDistanceKm(
   const s =
     Math.sin(dLat / 2) ** 2 +
     Math.cos((a.lat * Math.PI) / 180) *
-      Math.cos((b.lat * Math.PI) / 180) *
-      Math.sin(dLon / 2) ** 2;
+    Math.cos((b.lat * Math.PI) / 180) *
+    Math.sin(dLon / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
 }
 
 /**
- * 6. CÁLCULO DE ROTA MULTI-PARADAS UNIFICADA (Mapbox Directions API v5 Multi-Waypoint)
+ * Rota multi-paradas via Google Maps DirectionsService (respeita malha urbana, curvas e mão de direção)
+ */
+async function fetchGoogleDirectionsMultiStopRoute(
+  origin: { lat: number; lng: number },
+  destinations: { lat: number; lng: number }[],
+  profile: RouteProfile
+): Promise<MapboxMultiStopRouteResult | null> {
+  if (typeof window === "undefined" || destinations.length === 0) return null;
+  try {
+    const maps = await loadGoogleMapsApi();
+    if (!maps?.DirectionsService) return null;
+
+    const travelMode =
+      profile === "cycling"
+        ? maps.TravelMode?.BICYCLING || "BICYCLING"
+        : profile === "walking"
+          ? maps.TravelMode?.WALKING || "WALKING"
+          : maps.TravelMode?.DRIVING || "DRIVING";
+
+    const finalDestination = destinations[destinations.length - 1];
+    const intermediateWaypoints = destinations.slice(0, -1).map((pt) => ({
+      location: { lat: pt.lat, lng: pt.lng },
+      stopover: true,
+    }));
+
+    const directionsService = new maps.DirectionsService();
+    const result: any = await new Promise((resolve) => {
+      directionsService.route(
+        {
+          origin: { lat: origin.lat, lng: origin.lng },
+          destination: { lat: finalDestination.lat, lng: finalDestination.lng },
+          waypoints: intermediateWaypoints,
+          optimizeWaypoints: false,
+          travelMode,
+        },
+        (res: any, status: string) => {
+          if (status === "OK" && res?.routes?.length > 0) {
+            resolve(res);
+          } else {
+            resolve(null);
+          }
+        }
+      );
+    });
+
+    if (!result?.routes?.[0]?.legs?.length) return null;
+    const route = result.routes[0];
+    const rawLegs = route.legs;
+    let totalDistanceMeters = 0;
+    let totalDurationSeconds = 0;
+
+    const legs: MapboxMultiStopRouteLeg[] = rawLegs.map((leg: any, idx: number) => {
+      const distMeters = Number(leg?.distance?.value) || 0;
+      const durSec = Number(leg?.duration?.value) || 0;
+      totalDistanceMeters += distMeters;
+      totalDurationSeconds += durSec;
+      return {
+        fromIndex: idx,
+        toIndex: idx + 1,
+        distanceMeters: distMeters,
+        distanceKm: distMeters / 1000,
+        durationSeconds: durSec,
+        durationMin: durSec / 60,
+      };
+    });
+
+    if (!Number.isFinite(totalDistanceMeters) || totalDistanceMeters <= 0) return null;
+
+    const geometry: [number, number][] = Array.isArray(route.overview_path)
+      ? route.overview_path.map((pt: any) => [
+        typeof pt.lat === "function" ? pt.lat() : Number(pt.lat),
+        typeof pt.lng === "function" ? pt.lng() : Number(pt.lng),
+      ])
+      : [];
+
+    return {
+      totalDistanceMeters,
+      totalDistanceKm: totalDistanceMeters / 1000,
+      totalDurationSeconds,
+      totalDurationMin: totalDurationSeconds / 60,
+      legs,
+      geometry,
+      profile,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fallback de rota multi-paradas via OSRM (respeita vias reais e curvas)
+ */
+async function fetchOSRMMultiStopFallback(
+  origin: { lat: number; lng: number },
+  destinations: { lat: number; lng: number }[],
+  profile: RouteProfile = "driving",
+  signal?: AbortSignal
+): Promise<MapboxMultiStopRouteResult | null> {
+  try {
+    const osrmProfile = profile === "cycling" ? "bike" : profile === "walking" ? "foot" : "driving";
+    const waypoints = [origin, ...destinations];
+    const coordsParam = waypoints.map((pt) => `${pt.lng},${pt.lat}`).join(";");
+    const osrmUrl = `https://router.project-osrm.org/route/v1/${osrmProfile}/${coordsParam}?overview=full&geometries=geojson`;
+    const res = await fetch(osrmUrl, { signal });
+    if (!res.ok) return null;
+
+    const data = await res.json();
+    const route = data?.routes?.[0];
+    if (!route) return null;
+
+    const totalDistanceMeters = Number(route.distance) || 0;
+    const totalDurationSeconds = Number(route.duration) || 0;
+    if (!Number.isFinite(totalDistanceMeters) || totalDistanceMeters <= 0) return null;
+
+    const rawLegs = Array.isArray(route.legs) ? route.legs : [];
+    const legs: MapboxMultiStopRouteLeg[] = destinations.map((_, idx) => {
+      const legData = rawLegs[idx];
+      const legDistMeters = legData ? Number(legData.distance) || 0 : 0;
+      const legDurSec = legData ? Number(legData.duration) || 0 : 0;
+      return {
+        fromIndex: idx,
+        toIndex: idx + 1,
+        distanceMeters: legDistMeters,
+        distanceKm: legDistMeters / 1000,
+        durationSeconds: legDurSec,
+        durationMin: legDurSec / 60,
+      };
+    });
+
+    const geometry: [number, number][] = Array.isArray(route.geometry?.coordinates)
+      ? (route.geometry.coordinates.map(([lon, lat]: [number, number]) => [lat, lon]) as [number, number][])
+      : [];
+
+    return {
+      totalDistanceMeters,
+      totalDistanceKm: totalDistanceMeters / 1000,
+      totalDurationSeconds,
+      totalDurationMin: totalDurationSeconds / 60,
+      legs,
+      geometry,
+      profile,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 6. CÁLCULO DE ROTA MULTI-PARADAS UNIFICADA (Google Directions -> Mapbox Directions -> OSRM)
  * Calcula a operação inteira como UMA ÚNICA ROTA: Loja -> Parada 1 -> Parada 2 -> ... -> Parada N
  */
 export async function calculateMultiStopRoute(
@@ -1783,8 +1930,8 @@ export async function calculateMultiStopRoute(
     profile === "cycling"
       ? "cycling"
       : profile === "walking"
-      ? "walking"
-      : "driving";
+        ? "walking"
+        : "driving";
 
   if (!isValidCoordinate(origin.lat, origin.lng)) {
     throw new MapboxServiceError(
@@ -1810,22 +1957,34 @@ export async function calculateMultiStopRoute(
     }
   }
 
+  // 1. Google Maps DirectionsService como provedor principal (respeita vias reais, curvas e perímetro urbano)
+  const googleMultiRoute = await fetchGoogleDirectionsMultiStopRoute(origin, destinations, profile);
+  if (googleMultiRoute) {
+    return googleMultiRoute;
+  }
+
   const waypoints = [origin, ...destinations];
   const coordinatesParam = waypoints
     .map((pt) => `${pt.lng},${pt.lat}`)
     .join(";");
 
-  const token = assertMapboxToken();
-  const url = new URL(
-    `${MAPBOX_DIRECTIONS_URL}/mapbox/${mapboxProfile}/${coordinatesParam}`
-  );
-  url.searchParams.set("access_token", token);
-  url.searchParams.set("geometries", "geojson");
-  url.searchParams.set("overview", "full");
-  url.searchParams.set("steps", "false");
-  url.searchParams.set("alternatives", "false");
-
   try {
+    const token = hasMapboxToken() ? assertMapboxToken() : "";
+    if (!token) {
+      const osrmRes = await fetchOSRMMultiStopFallback(origin, destinations, profile, options.signal);
+      if (osrmRes) return osrmRes;
+      throw new MapboxServiceError("AUTH_ERROR", "Token Mapbox ausente e OSRM indisponível.");
+    }
+
+    const url = new URL(
+      `${MAPBOX_DIRECTIONS_URL}/mapbox/${mapboxProfile}/${coordinatesParam}`
+    );
+    url.searchParams.set("access_token", token);
+    url.searchParams.set("geometries", "geojson");
+    url.searchParams.set("overview", "full");
+    url.searchParams.set("steps", "false");
+    url.searchParams.set("alternatives", "false");
+
     const controller = new AbortController();
     const timeoutId = setTimeout(
       () => controller.abort(),
@@ -1903,9 +2062,9 @@ export async function calculateMultiStopRoute(
       route.geometry?.coordinates
     )
       ? route.geometry.coordinates.map(([lon, lat]: [number, number]) => [
-          lat,
-          lon,
-        ])
+        lat,
+        lon,
+      ])
       : [];
 
     return {
@@ -1922,8 +2081,13 @@ export async function calculateMultiStopRoute(
       throw new MapboxServiceError("NETWORK_ERROR", "Cálculo de rota cancelado.");
     }
 
+    const osrmFallback = await fetchOSRMMultiStopFallback(origin, destinations, profile, options.signal);
+    if (osrmFallback) {
+      return osrmFallback;
+    }
+
     console.warn(
-      "[Mapbox] Fallback Haversine sequencial acionado para rota multi-entregas:",
+      "[Mapbox] Fallback viário geodésico (fator 1.30) acionado para rota multi-entregas:",
       error
     );
 
@@ -1934,7 +2098,7 @@ export async function calculateMultiStopRoute(
     for (let i = 0; i < destinations.length; i++) {
       const pFrom = points[i];
       const pTo = points[i + 1];
-      const legKm = haversineDistanceKm(pFrom, pTo);
+      const legKm = Math.max(0.5, Number((haversineDistanceKm(pFrom, pTo) * 1.30).toFixed(2)));
       fallbackTotalKm += legKm;
       const legMin = (legKm / 25) * 60;
 

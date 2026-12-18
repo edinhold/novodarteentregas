@@ -1303,8 +1303,8 @@ const CallDriverTab = ({ user, restaurant, requests, activeRequest, chatMessages
       }
     }
 
-    // Se a distância ainda estiver zerada ou não calculada, calcula rota viária oficial
-    if ((finalDistance <= 0 || !finalDistance) && storeLat && storeLng && finalLatLng) {
+    // Se a distância ainda estiver zerada ou não calculada via rota viária real, calcula rota viária oficial
+    if ((finalDistance <= 0 || !finalDistance || (!manualDistanceEnabled && roadDistanceKm <= 0)) && storeLat && storeLng && finalLatLng) {
       if (manualDistanceEnabled && parseFloat(manualDistanceKm) > 0) {
         finalDistance = parseFloat(manualDistanceKm);
       } else {
