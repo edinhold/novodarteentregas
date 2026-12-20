@@ -1,6 +1,11 @@
 import { useState } from "react";
 import logoDuarte from "@/assets/logo-duarte.jpeg";
 import { useNavigate } from "react-router-dom";
+import {
+  getFriendlySignUpErrorMessage,
+  isUserAlreadyRegisteredError,
+  USER_ALREADY_REGISTERED_MESSAGE,
+} from "@/utils/authErrors";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable/index";
 import { Button } from "@/components/ui/button";
@@ -154,7 +159,7 @@ const Auth = () => {
         try {
           signUpData = await doSignUp();
         } catch (signUpErr: any) {
-          const isDuplicate = /already registered|user_already_exists|já cadastrado/i.test(signUpErr?.message || "");
+          const isDuplicate = isUserAlreadyRegisteredError(signUpErr);
 
           if (isDuplicate) {
             // 1. Tentar limpar cadastro órfão/incompleto para permitir cadastro novo
@@ -204,7 +209,7 @@ const Auth = () => {
 
               // Senha diferente da cadastrada: direcionar amigavelmente para login
               setIsLogin(true);
-              throw new Error("Este e-mail já possui cadastro no sistema. Insira sua senha para entrar ou clique em 'Esqueceu a senha?' para redefinir.");
+              throw new Error(USER_ALREADY_REGISTERED_MESSAGE);
             }
           } else {
             throw signUpErr;
@@ -241,7 +246,7 @@ const Auth = () => {
         navigate("/");
       }
     } catch (error: any) {
-      toast.error(error.message || "Erro na autenticação. Verifique seu e-mail e senha.");
+      toast.error(getFriendlySignUpErrorMessage(error, "Erro na autenticação. Verifique seu e-mail e senha."));
     } finally {
       setLoading(false);
     }

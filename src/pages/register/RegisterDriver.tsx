@@ -1,5 +1,10 @@
 import { useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+  getFriendlySignUpErrorMessage,
+  isUserAlreadyRegisteredError,
+  USER_ALREADY_REGISTERED_MESSAGE,
+} from "@/utils/authErrors";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,7 +98,7 @@ const RegisterDriver = () => {
       try {
         data = await doSignUp();
       } catch (signUpErr: any) {
-        if (/already registered|user_already_exists|já cadastrado/i.test(signUpErr?.message || "")) {
+        if (isUserAlreadyRegisteredError(signUpErr)) {
           const { data: cleanRes } = await supabase.functions.invoke("clean-orphan-signup", {
             body: { email: cleanEmail, phone: cleanPhone },
           });
@@ -120,7 +125,7 @@ const RegisterDriver = () => {
             if (signInRes.data?.user) {
               data = signInRes.data;
             } else {
-              throw signUpErr;
+              throw new Error(USER_ALREADY_REGISTERED_MESSAGE);
             }
           }
         } else {
@@ -233,7 +238,7 @@ const RegisterDriver = () => {
       toast.success("Cadastro de entregador realizado com sucesso!");
       navigate("/entregador");
     } catch (error: any) {
-      toast.error(error.message || "Erro no cadastro");
+      toast.error(getFriendlySignUpErrorMessage(error, "Erro no cadastro"));
     } finally {
       setLoading(false);
     }

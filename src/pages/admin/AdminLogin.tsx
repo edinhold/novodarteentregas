@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { getFriendlySignUpErrorMessage } from "@/utils/authErrors";
 import { supabase } from "@/integrations/supabase/client";
 import { lovable } from "@/integrations/lovable/index";
 import { Button } from "@/components/ui/button";
@@ -127,7 +128,7 @@ const AdminLogin = () => {
       setRegPassword("");
       setRegConfirm("");
     } catch (err: any) {
-      toast.error(err.message || "Erro ao cadastrar");
+      toast.error(getFriendlySignUpErrorMessage(err, "Erro ao cadastrar"));
     } finally {
       setRegLoading(false);
     }
