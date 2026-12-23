@@ -41,6 +41,7 @@ const FeesConfigTab = () => {
     dynamic_pricing_enabled: false,
     dynamic_fee_per_km: "0",
     multi_stop_enabled: false,
+    multi_stop_extra_fee: "0",
   });
 
   const { data: rawConfig, isLoading: configLoading } = useQuery({
@@ -145,6 +146,7 @@ const FeesConfigTab = () => {
         dynamic_pricing_enabled: parsedDynamicEnabled,
         dynamic_fee_per_km: parsedDynamicEnabled && Number(parsedDynamicFee) > 0 ? parsedDynamicFee : "",
         multi_stop_enabled: (config as any).multi_stop_enabled === true,
+        multi_stop_extra_fee: String((config as any).multi_stop_extra_fee ?? 0),
       });
     }
   }, [config]);
@@ -213,6 +215,12 @@ const FeesConfigTab = () => {
         });
         if (!rpcError && rpcData) {
           savedRecord = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+          if (savedRecord?.id) {
+            await supabase
+              .from("delivery_config")
+              .update({ multi_stop_extra_fee: multiStopExtraFeeVal } as any)
+              .eq("id", savedRecord.id);
+          }
         }
       } catch (e) {
         console.warn("[FeesConfigTab] Erro ao salvar switch via RPC:", e);
@@ -372,6 +380,8 @@ const FeesConfigTab = () => {
         ? parsedDynFee
         : 0;
       const dynamicPricingEnabledVal = form.dynamic_pricing_enabled && dynamicFeePerKmVal > 0;
+      const parsedMultiExtraFee = parseFloat(form.multi_stop_extra_fee);
+      const multiStopExtraFeeVal = isNaN(parsedMultiExtraFee) || parsedMultiExtraFee < 0 ? 0 : Math.round(parsedMultiExtraFee * 100) / 100;
 
       let savedRecord: any = null;
 
@@ -394,6 +404,12 @@ const FeesConfigTab = () => {
         });
         if (!rpcError && rpcData) {
           savedRecord = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+          if (savedRecord?.id) {
+            await supabase
+              .from("delivery_config")
+              .update({ multi_stop_extra_fee: multiStopExtraFeeVal } as any)
+              .eq("id", savedRecord.id);
+          }
         }
       } catch (rpcErr) {
         console.warn("[FeesConfigTab] RPC update_delivery_config indisponível, tentando update direto:", rpcErr);
@@ -416,6 +432,7 @@ const FeesConfigTab = () => {
           dynamic_pricing_enabled: dynamicPricingEnabledVal,
           dynamic_fee_per_km: dynamicFeePerKmVal,
           multi_stop_enabled: form.multi_stop_enabled,
+          multi_stop_extra_fee: multiStopExtraFeeVal,
           updated_at: new Date().toISOString(),
         };
 
@@ -612,35 +629,56 @@ const FeesConfigTab = () => {
 
         {/* Controle de Solicitações com Múltiplas Entregas */}
         <div
-          className={`flex items-center justify-between gap-3 p-3 rounded-lg border transition-colors ${
+          className={`space-y-3 p-3 rounded-lg border transition-colors ${
             form.multi_stop_enabled
               ? "bg-emerald-500/10 border-emerald-500/30"
               : "bg-amber-500/10 border-amber-500/30"
           }`}
         >
-          <div className="space-y-0.5">
-            <Label className="font-semibold flex items-center gap-2">
-              Solicitações com Múltiplas Entregas
-              <span
-                className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
-                  form.multi_stop_enabled
-                    ? "bg-emerald-600 text-white"
-                    : "bg-amber-600 text-white"
-                }`}
-              >
-                {form.multi_stop_enabled ? "Ativo" : "Pausado"}
-              </span>
+          <div className="flex items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <Label className="font-semibold flex items-center gap-2">
+                Solicitações com Múltiplas Entregas
+                <span
+                  className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full ${
+                    form.multi_stop_enabled
+                      ? "bg-emerald-600 text-white"
+                      : "bg-amber-600 text-white"
+                  }`}
+                >
+                  {form.multi_stop_enabled ? "Ativo" : "Pausado"}
+                </span>
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                {form.multi_stop_enabled
+                  ? "Lojistas podem adicionar até 10 paradas na mesma rota."
+                  : "Pausado: lojistas enviam apenas uma entrega por chamada."}
+              </p>
+            </div>
+            <Switch
+              checked={form.multi_stop_enabled}
+              onCheckedChange={handleToggleMultiStop}
+            />
+          </div>
+
+          <div className="pt-2 border-t border-border/40 space-y-1">
+            <Label htmlFor="multi-stop-extra-fee" className="text-xs font-medium">
+              Valor adicional por parada extra (R$) — opcional
             </Label>
-            <p className="text-xs text-muted-foreground">
-              {form.multi_stop_enabled
-                ? "Lojistas podem adicionar múltiplas paradas na mesma rota."
-                : "Pausado: lojistas enviam apenas uma entrega por chamada."}
+            <Input
+              id="multi-stop-extra-fee"
+              type="number"
+              step="0.10"
+              min="0"
+              placeholder="0.00"
+              value={form.multi_stop_extra_fee}
+              onChange={(e) => setForm((f) => ({ ...f, multi_stop_extra_fee: e.target.value }))}
+              className="max-w-[180px]"
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Se ficar em 0, cobra apenas Taxa de Saída (1x) + KM total encadeado.
             </p>
           </div>
-          <Switch
-            checked={form.multi_stop_enabled}
-            onCheckedChange={handleToggleMultiStop}
-          />
         </div>
 
         {/* Taxa do App por Corrida (%) com visualização explicativa */}

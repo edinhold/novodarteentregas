@@ -46,6 +46,7 @@ import { PRIMAVERA_DO_LESTE } from "@/config/mapbox";
 import { DEFAULT_CENTER, resolveStoreCoordinates, formatStorePickupAddress, isWithinPrimaveraBounds } from "@/config/maps";
 import { isValidCoordinate } from "@/utils/geolocation";
 import { calculateDeliveryFare, calculateMultiStopSequentialFare, getEffectiveDeliveryRates, resolveStoreDeliveryCost } from "@/utils/deliveryPricing";
+import { calculateMultiDeliveryPrice } from "@/utils/multiDeliveryPricing";
 import { notifyAvailableDrivers } from "@/lib/push";
 import { useDriverLocations } from "@/hooks/useDriverLocations";
 import StoreMiniTrackingMap from "./StoreMiniTrackingMap";
@@ -722,12 +723,39 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
       rawKm = minKm > 0 ? minKm : 1.0;
     }
 
+    // Modalidade exclusiva de múltiplas entregas (sem alterar corridas simples)
+    if (extraStops.length > 0) {
+      const stopsCount = extraStops.length + 1;
+      const legsForMulti =
+        routeLegsKm.length === stopsCount
+          ? routeLegsKm
+          : Array.from({ length: stopsCount }, (_, i) =>
+              i === 0 ? rawKm : 0
+            );
+      const multiCalc = calculateMultiDeliveryPrice({
+        legsDistanceKm: legsForMulti,
+        config: deliveryConfig as any,
+        manualDistanceKm: manualKm,
+        isCalculated: (manualKm != null && manualKm > 0) || estimatedDistanceKm > 0,
+      });
+      return {
+        ...multiCalc,
+        rawKm,
+        minKm,
+        maxKm: 0,
+        isDynamic: multiCalc.isDynamic,
+      };
+    }
+
     const calc = calculateDeliveryFare(rawKm, deliveryConfig, manualKm, true);
     return {
       ...calc,
+      extraStopsCount: 0,
+      extraStopFee: 0,
+      extraStopsCost: 0,
       isCalculated: (manualKm != null && manualKm > 0) || estimatedDistanceKm > 0,
     };
-  }, [deliveryConfig, estimatedDistanceKm, deliveryCoordinates, storeCoords, addressInput, manualDistanceEnabled, manualDistanceKm]);
+  }, [deliveryConfig, estimatedDistanceKm, deliveryCoordinates, storeCoords, addressInput, manualDistanceEnabled, manualDistanceKm, extraStops.length, routeLegsKm]);
 
   // Geocodifica e calcula automaticamente quando o lojista termina de digitar o endereço
   const handleAddressBlur = async () => {
@@ -961,7 +989,18 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
     const { minKm } = getEffectiveDeliveryRates(latestDeliveryConfig);
     const rawDistanceToSend = manualKmVal ?? (finalDistance > 0 ? Number(finalDistance.toFixed(1)) : (fareDetails.rawKm > 0 ? fareDetails.rawKm : (minKm > 0 ? minKm : 1.0)));
     const distanceToSend = Math.max(rawDistanceToSend, minKm > 0 ? minKm : 1.0);
-    const calculatedFare = calculateDeliveryFare(distanceToSend, latestDeliveryConfig, manualKmVal, true);
+    const calculatedFare =
+      resolvedExtraStopsMeta.length > 0
+        ? calculateMultiDeliveryPrice({
+            legsDistanceKm:
+              finalLegsKm.length === resolvedExtraStopsMeta.length + 1
+                ? finalLegsKm
+                : [distanceToSend, ...resolvedExtraStopsMeta.map(() => 0)],
+            config: latestDeliveryConfig as any,
+            manualDistanceKm: manualKmVal,
+            isCalculated: true,
+          })
+        : calculateDeliveryFare(distanceToSend, latestDeliveryConfig, manualKmVal, true);
     const effectiveKm = calculatedFare.effectiveKm;
     const finalCalculatedCost = Number(calculatedFare.totalCost ?? 0);
 
@@ -1881,8 +1920,16 @@ export const StoreModernDashboard: React.FC<StoreModernDashboardProps> = ({
                         </span>
                         <strong className="text-foreground">+ R$ {fareDetails.kmCost.toFixed(2).replace(".", ",")}</strong>
                       </div>
+                      {extraStops.length > 0 && (fareDetails as any).extraStopsCost > 0 && (
+                        <div className="flex items-center justify-between text-muted-foreground">
+                          <span>
+                            Adicional de paradas extras ({(fareDetails as any).extraStopsCount} × R$ {Number((fareDetails as any).extraStopFee || 0).toFixed(2).replace(".", ",")}):
+                          </span>
+                          <strong className="text-foreground">+ R$ {Number((fareDetails as any).extraStopsCost).toFixed(2).replace(".", ",")}</strong>
+                        </div>
+                      )}
                       <div className="border-t border-border/50 pt-1 flex items-center justify-between font-bold text-xs text-[#EA580C]">
-                        <span>Total da Corrida (Saída + KM):</span>
+                        <span>{extraStops.length > 0 ? "Total da Rota Múltipla:" : "Total da Corrida (Saída + KM):"}</span>
                         <span>R$ {fareDetails.totalCost.toFixed(2).replace(".", ",")}</span>
                       </div>
                     </div>
