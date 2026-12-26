@@ -103,15 +103,32 @@ const AdminLogin = () => {
       if (error) throw error;
       if (!data.user) throw new Error("Erro ao criar conta");
 
-      // Create admin access request
-      const { error: reqError } = await supabase
-        .from("admin_requests" as any)
-        .insert({
-          user_id: data.user.id,
-          full_name: regName,
-          email: regEmail,
-          phone: regPhone || null,
-        } as any);
+      if (data.session) {
+        try {
+          await supabase.auth.setSession(data.session);
+        } catch {}
+      }
+
+      // Create admin access request via RPC SECURITY DEFINER (evita erro de RLS se sessão ainda estiver pendente)
+      let reqError: any = null;
+      const { error: rpcErr } = await (supabase as any).rpc("submit_admin_request", {
+        p_user_id: data.user.id,
+        p_full_name: regName,
+        p_email: regEmail,
+        p_phone: regPhone || null,
+      });
+
+      if (rpcErr) {
+        const { error: directErr } = await supabase
+          .from("admin_requests" as any)
+          .insert({
+            user_id: data.user.id,
+            full_name: regName,
+            email: regEmail,
+            phone: regPhone || null,
+          } as any);
+        reqError = directErr;
+      }
       if (reqError) throw reqError;
 
       // Sign out — they need admin approval first

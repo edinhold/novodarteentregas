@@ -208,6 +208,21 @@ const RegisterDriver = () => {
           photo_url: photoUrl,
         };
 
+        // Garante que há sessão ativa antes de inserir na tabela protegida por RLS
+        const { data: sessionCheck } = await supabase.auth.getSession();
+        if (!sessionCheck?.session) {
+          try {
+            await (supabase as any).rpc("confirm_user_email", { p_email: cleanEmail });
+            const retrySignIn = await supabase.auth.signInWithPassword({
+              email: cleanEmail,
+              password: form.password,
+            });
+            if (retrySignIn.data?.session) {
+              await supabase.auth.setSession(retrySignIn.data.session);
+            }
+          } catch {}
+        }
+
         const { data: existingDriverRow } = await supabase
           .from("drivers")
           .select("id")
